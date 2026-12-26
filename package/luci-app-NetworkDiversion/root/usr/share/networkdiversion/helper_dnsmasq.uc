@@ -122,18 +122,21 @@ function logic_restart(v) {
 		backup_servers();
 		let u = cursor();
 		let servers = as_array(u.get('dhcp', '@dnsmasq[0]', 'server'));
-		if (length(servers) > 0) {
-			let filtered = [];
-			let seen = {};
-			for (let s in servers) {
-				if (index(s, '/') >= 0)
-					push_unique(filtered, seen, s);
+		try {
+			if (length(servers) > 0) {
+				let filtered = [];
+				let seen = {};
+				for (let s in servers) {
+					if (index(s, '/') >= 0)
+						push_unique(filtered, seen, s);
+				}
+				u.set('dhcp', '@dnsmasq[0]', 'server', filtered);
+				u.commit('dhcp');
 			}
-			u.set('dhcp', '@dnsmasq[0]', 'server', filtered);
-			u.commit('dhcp');
+			system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+		} finally {
+			restore_servers();
 		}
-		system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
-		restore_servers();
 	} else {
 		system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
 	}
@@ -166,7 +169,7 @@ function copy_instance(v) {
 			if (index(line, 'port=') == 0) filter = true;
 			if (index(line, 'conf-dir=') == 0) {
 				filter = true;
-				if (tmp_path) {
+				if (tmp_path && match(tmp_path, /^\/tmp\/[^\s]+$/)) {
 					let src_dir = trim(split(substr(line, length('conf-dir=')), ',')[0]);
 					if (src_dir !== '' && src_dir !== '/') {
 						system(sprintf('cp -r %s/* %s/ 2>/dev/null', sq(src_dir), sq(tmp_path)));
@@ -188,7 +191,7 @@ function copy_instance(v) {
 	system('touch ' + sq(hosts));
 	push_unique(conf_lines, seen, 'addn-hosts=' + hosts);
 
-	if (tmp_path && tmp_path !== '/')
+	if (tmp_path && match(tmp_path, /^\/tmp\/[^\s]+$/))
 		system(sprintf('rm -rf %s/*networkdiversion*', sq(tmp_path)));
 
 	if (v['return'] == '1')

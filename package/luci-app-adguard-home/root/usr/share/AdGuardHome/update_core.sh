@@ -35,12 +35,14 @@ PIDFILE=/var/run/update_core.pid
 Check_Task(){
 	local pid
 	pid=$(cat "$PIDFILE" 2>/dev/null)
+	case "$pid" in ''|*[!0-9]*) pid="" ;; esac
 	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$pid" != "$$" ]; then
 		if [ "$1" = "force" ]; then
 			printf '%b\n' "执行: 强制更新核心"
 			printf '%b\n' "停止正在运行的更新任务 (PID $pid) ..."
-			kill -9 "$pid" 2>/dev/null
+			kill -TERM "$pid" 2>/dev/null
 			sleep 1
+			kill -KILL "$pid" 2>/dev/null
 		else
 			printf '%b\n' "已有更新任务在运行 (PID $pid), 请等待其结束或使用强制更新!"
 			EXIT 2
@@ -110,7 +112,7 @@ Get_Ranked_GH_Proxies(){
 		while [ "$attempt" -lt 2 ]; do
 			attempt=$((attempt + 1))
 			if [ "$PKG" = "curl" ]; then
-				out=$(curl -s -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%{http_code}:%{time_total}" "$p" 2>/dev/null)
+				out=$(curl -s --proto '=http,https' --proto-redir '=http,https' -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%{http_code}:%{time_total}" "$p" 2>/dev/null)
 				hc=$(echo "$out" | cut -d: -f1)
 				sec=$(echo "$out" | cut -d: -f2)
 				case "$hc" in
@@ -209,28 +211,28 @@ _fetch_version_once(){
 	case "$mode" in
 		beta_atom)
 			if [ "${PKG}" = "curl" ]; then
-				ver="$(curl -sS -L --connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| grep -o 'releases/tag/v[0-9][0-9A-Za-z.+-]*' | sed 's#.*/##' 					| grep -E 'b\.[0-9]+$' | head -n 1)"
+				ver="$(curl -sS -L --proto '=http,https' --proto-redir '=http,https' --connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| grep -o 'releases/tag/v[0-9][0-9A-Za-z.+-]*' | sed 's#.*/##' 					| grep -E 'b\.[0-9]+$' | head -n 1)"
 			else
 				ver="$(wget -q -T 30 -O - "$url" 2>/dev/null 					| grep -o 'releases/tag/v[0-9][0-9A-Za-z.+-]*' | sed 's#.*/##' 					| grep -E 'b\.[0-9]+$' | head -n 1)"
 			fi
 			;;
 		api_tag)
 			if [ "${PKG}" = "curl" ]; then
-				ver="$(curl -sS -L --connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| grep -o '"tag_name"[^,]*' | head -n 1 | cut -d'"' -f4)"
+				ver="$(curl -sS -L --proto '=http,https' --proto-redir '=http,https' --connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| grep -o '"tag_name"[^,]*' | head -n 1 | cut -d'"' -f4)"
 			else
 				ver="$(wget -q -T 10 -O - "$url" 2>/dev/null 					| grep -o '"tag_name"[^,]*' | head -n 1 | cut -d'"' -f4)"
 			fi
 			;;
 		release_page)
 			if [ "${PKG}" = "curl" ]; then
-				ver="$(curl -sS -o /dev/null -w '%{url_effective}' -L 					--connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| sed -n 's#.*/tag/\(v[0-9][0-9.]*\).*#\1#p')"
+				ver="$(curl -sS --proto '=http,https' --proto-redir '=http,https' -o /dev/null -w '%{url_effective}' -L 					--connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| sed -n 's#.*/tag/\(v[0-9][0-9.]*\).*#\1#p')"
 			else
 				ver="$(wget -q -T 15 -O - "$url" 2>/dev/null 					| grep -o '/releases/tag/v[0-9][0-9.]*' | head -n 1 | sed 's#.*/##')"
 			fi
 			;;
 		upx_tag)
 			if [ "${PKG}" = "curl" ]; then
-				ver="$(curl -sS -o /dev/null -w '%{url_effective}' -L 					--connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| sed -n 's#.*/tag/v\([0-9][0-9.]*\).*#\1#p')"
+				ver="$(curl -sS --proto '=http,https' --proto-redir '=http,https' -o /dev/null -w '%{url_effective}' -L 					--connect-timeout 10 --max-time 30 "$url" 2>/dev/null 					| sed -n 's#.*/tag/v\([0-9][0-9.]*\).*#\1#p')"
 			else
 				ver="$(wget -q -T 15 -O - "$url" 2>/dev/null 					| grep -o '/releases/tag/v[0-9][0-9.]*' | head -n 1 | sed 's#.*/tag/v##')"
 			fi
@@ -309,7 +311,7 @@ Check_Updates(){
 	Check_Downloader
 	case "${PKG}" in
 	curl)
-		Downloader="curl -L -f -sS --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 900 -o"
+		Downloader="curl -L -f -sS --proto '=http,https' --proto-redir '=http,https' --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 900 -o"
 	;;
 	*)
 		Downloader="wget -T 60 -O"
@@ -410,6 +412,27 @@ Update_Core(){
 		EXIT 1
 	fi
 	printf '%b\n' "  实际来源: $(cat /tmp/AdGuardHome_dl_src 2>/dev/null)"
+	_dl_file="/tmp/AdGuardHome_Update/${link##*/}"
+	_dl_name="${link##*/}"
+	_sum_url="${link%/*}/checksums.txt"
+	_sum_file="/tmp/AdGuardHome_Update/checksums.txt"
+	if command -v sha256sum >/dev/null 2>&1 && Try_Download "$_sum_file" "$_sum_url" /tmp/AdGuardHome_sum_src >/dev/null 2>&1; then
+		_exp_sha="$(awk -v f="$_dl_name" '$2 == f || $2 == ("*" f) || $2 == ("./" f) {print tolower($1); exit}' "$_sum_file" 2>/dev/null)"
+		if [ -n "$_exp_sha" ]; then
+			_got_sha="$(sha256sum "$_dl_file" 2>/dev/null | awk '{print tolower($1)}')"
+			if [ "$_got_sha" != "$_exp_sha" ]; then
+				printf '%b\n' "  [错误] SHA256 校验失败 (期望: $_exp_sha, 实际: $_got_sha)"
+				rm -rf /tmp/AdGuardHome_Update /tmp/AdGuardHome_sum_src
+				EXIT 1
+			fi
+			printf '%b\n' "  SHA256 校验通过: $_got_sha"
+		else
+			printf '%b\n' "  [警告] checksums.txt 未包含 ${_dl_name}，跳过 SHA256 校验"
+		fi
+		rm -f "$_sum_file" /tmp/AdGuardHome_sum_src
+	else
+		printf '%b\n' "  [警告] 未获取到 checksums.txt 或缺少 sha256sum，跳过 SHA256 校验"
+	fi
 	if [ "${link##*.}" = "gz" ]; then
 	printf '%b\n' "\n[3/4] 校验与解压"
 		if ! tar -zxf "/tmp/AdGuardHome_Update/${link##*/}" -C "/tmp/AdGuardHome_Update/" 2>/dev/null \

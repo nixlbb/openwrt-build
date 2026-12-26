@@ -78,7 +78,14 @@ run_xray() {
 					if (c=="." || c=="+" || c=="_" || c=="" || c==" ") { print $1; break }
 				}
 			}
-		}' | xargs -r kill -9 >/dev/null 2>&1
+		}' | {
+			pids="$(cat)"
+			if [ -n "$pids" ]; then
+				echo "$pids" | xargs -r kill -TERM >/dev/null 2>&1
+				sleep 1
+				echo "$pids" | xargs -r kill -KILL >/dev/null 2>&1
+			fi
+		}
 		json_add_string "flag" "${flag}"
 	}
 	[ -n "$socks_address" ] && [ -n "$socks_port" ] && {
@@ -121,27 +128,43 @@ run_xray() {
 		json_add_string "dns_serve_stale" "${_xray_serve_stale}"
 		json_add_string "dns_serve_expired_ttl" "${_xray_serve_expired_ttl}"
 		[ "${node_protocol}" = "_shunt" ] && local write_ipset_direct=$(config_n_get $node write_ipset_direct 0)
-		if [ "${write_ipset_direct}" = "1" ] && [ "${direct_dns_proto}" = "doh" ]; then
-			dns_msg="${dns_msg} [直连 DoH 已跳过 nftset 加速写入]"
-		fi
-		[ "${write_ipset_direct}" = "1" ] && [ "${direct_dns_proto}" != "doh" ] && {
-			direct_dnsmasq_listen_port=$(get_new_port auto)
-			local direct_ipset_conf=${TMP_ACL_PATH}/dns_${flag}_direct.conf
-			local direct_nftset4="nd_${node}_white"
-			local direct_nftset6="nd_${node}_white6"
-			local direct_nftset="4#inet#networkdiversion#${direct_nftset4},6#inet#networkdiversion#${direct_nftset6}"
-			local _ipset_up="${direct_dns_server}#${direct_dns_port}"
-			[ -n "${_dd2}" ] && _ipset_up="${_ipset_up},${_dd2}#${_dp2}"
-			run_ipset_dns_server listen_port=${direct_dnsmasq_listen_port} proto=${direct_dns_proto} server_dns="${_ipset_up}" nftset="${direct_nftset}" config_file=${direct_ipset_conf}
-			direct_dns_proto="udp"
-			direct_dns_server="127.0.0.1"
-			direct_dns_port=${direct_dnsmasq_listen_port}
-			[ -n "${direct_nftset}" ] && {
-				json_add_string "direct_nftset" "${direct_nftset}"
-				set_cache_var "node_${node}_direct_nftset4" "${direct_nftset4}"
-				set_cache_var "node_${node}_direct_nftset6" "${direct_nftset6}"
+		if [ "${write_ipset_direct}" = "1" ]; then
+			local _ipset_up=""
+			if [ "${direct_dns_proto}" = "doh" ]; then
+				if [ -n "$(first_type https-dns-proxy https_dns_proxy)" ]; then
+					if [ -n "${DIRECT_DNS_DOH_URL}" ]; then
+						local _doh_p1=$(get_new_port auto)
+						run_doh_proxy flag="${flag}" listen_port=${_doh_p1} doh_url="${DIRECT_DNS_DOH_URL}" bootstrap_dns="${DIRECT_DNS_DOH_IP}" && 							_ipset_up="127.0.0.1#${_doh_p1}"
+					fi
+					if [ -n "${DIRECT_DNS_DOH_URL_2}" ]; then
+						local _doh_p2=$(get_new_port auto)
+						run_doh_proxy flag="${flag}" listen_port=${_doh_p2} doh_url="${DIRECT_DNS_DOH_URL_2}" bootstrap_dns="${DIRECT_DNS_DOH_IP_2}" && 							_ipset_up="${_ipset_up:+${_ipset_up},}127.0.0.1#${_doh_p2}"
+					fi
+					[ -n "${_ipset_up}" ] && dns_msg="${dns_msg} [DoH 经 https-dns-proxy→dnsmasq 写入 nftset]"
+				else
+					dns_msg="${dns_msg} [直连 DoH 缺少 https-dns-proxy，已跳过 nftset 加速写入]"
+				fi
+			else
+				_ipset_up="${direct_dns_server}#${direct_dns_port}"
+				[ -n "${_dd2}" ] && _ipset_up="${_ipset_up},${_dd2}#${_dp2}"
+			fi
+			[ -n "${_ipset_up}" ] && {
+				direct_dnsmasq_listen_port=$(get_new_port auto)
+				local direct_ipset_conf=${TMP_ACL_PATH}/dns_${flag}_direct.conf
+				local direct_nftset4="nd_${node}_white"
+				local direct_nftset6="nd_${node}_white6"
+				local direct_nftset="4#inet#networkdiversion#${direct_nftset4},6#inet#networkdiversion#${direct_nftset6}"
+				run_ipset_dns_server listen_port=${direct_dnsmasq_listen_port} proto=udp server_dns="${_ipset_up}" nftset="${direct_nftset}" config_file=${direct_ipset_conf}
+				direct_dns_proto="udp"
+				direct_dns_server="127.0.0.1"
+				direct_dns_port=${direct_dnsmasq_listen_port}
+				[ -n "${direct_nftset}" ] && {
+					json_add_string "direct_nftset" "${direct_nftset}"
+					set_cache_var "node_${node}_direct_nftset4" "${direct_nftset4}"
+					set_cache_var "node_${node}_direct_nftset6" "${direct_nftset6}"
+				}
 			}
-		}
+		fi
 		case "$remote_dns_protocol" in
 			udp)
 				json_add_string "remote_dns_udp_server" "${remote_dns_udp_server}"
@@ -416,10 +439,15 @@ socks_node_switch() {
 		# Kill the SS plugin process
 		for suffix in "" "+http"; do
 			pf="$TMP_PATH/${flag}${suffix}_plugin.pid"
-			[ -s "$pf" ] && kill -9 "$(head -n1 "$pf")" >/dev/null 2>&1
+			if [ -s "$pf" ]; then _ppid="$(head -n1 "$pf")"; case "$_ppid" in ""|*[!0-9]*) ;; *) kill -TERM "$_ppid" >/dev/null 2>&1; sleep 1; kill -KILL "$_ppid" >/dev/null 2>&1 ;; esac; fi
 		done
 
-		busybox pgrep -af "$TMP_BIN_PATH" | awk -v P1="${TMP_PATH}/${flag}" 'BEGIN{len=length(P1)} !/acl\/|acl_/ { idx=index($0, P1); if (idx > 0) { c=substr($0, idx+len, 1); if (c=="." || c=="+" || c=="_" || c=="" || c==" ") print $1 } }' | xargs -r kill -9 >/dev/null 2>&1
+		pids="$(busybox pgrep -af "$TMP_BIN_PATH" | awk -v P1="${TMP_PATH}/${flag}" 'BEGIN{len=length(P1)} !/acl\/|acl_/ { idx=index($0, P1); if (idx > 0) { c=substr($0, idx+len, 1); if (c=="." || c=="+" || c=="_" || c=="" || c==" ") print $1 } }')"
+		if [ -n "$pids" ]; then
+			echo "$pids" | xargs -r kill -TERM >/dev/null 2>&1
+			sleep 1
+			echo "$pids" | xargs -r kill -KILL >/dev/null 2>&1
+		fi
 		rm -f "$TMP_PATH/${flag}.json" "$TMP_PATH/${flag}+http.json" "$TMP_PATH/${flag}_http.json" "$TMP_PATH/${flag}.log" "$TMP_PATH/${flag}_plugin.pid" "$TMP_PATH/${flag}+http_plugin.pid"
 
 		for filename in $(ls ${TMP_SCRIPT_FUNC_PATH}); do
@@ -495,7 +523,7 @@ clean_crontab() {
 		fi
 	fi
 
-	busybox pgrep -af "${CONFIG}/" | awk '/tasks\.sh/{print $1}' | xargs -r kill -9 >/dev/null 2>&1
+	busybox pgrep -af "${CONFIG}/" | awk '/tasks\.sh/{print $1}' | xargs -r kill -TERM >/dev/null 2>&1
 	rm -f ${LOCK_PATH}/${CONFIG}_tasks.lock
 }
 
@@ -637,6 +665,29 @@ run_copy_dnsmasq() {
 
 	ln_run 0 "$(first_type dnsmasq)" "dnsmasq_${flag}" "/dev/null" -C ${dnsmasq_conf} -x ${dnsmasq_pid}
 	set_cache_var "ACL_${flag}_dns_port" "${listen_port}"
+}
+
+run_doh_proxy() {
+	local flag listen_port doh_url bootstrap_dns doh_bin ln_name _i
+	eval_set_val "$@"
+	doh_bin="$(first_type https-dns-proxy https_dns_proxy)"
+	[ -n "${doh_bin}" ] || return 1
+	[ -n "${listen_port}" ] && [ -n "${doh_url}" ] || return 1
+	case "${bootstrap_dns}" in
+		''|*[!0-9A-Fa-f.:,]*) bootstrap_dns="223.5.5.5,119.29.29.29" ;;
+	esac
+	ln_name="${flag:+${flag}_}https_dns_proxy_${listen_port}"
+	ln_run 0 "${doh_bin}" "${ln_name}" "/dev/null" \
+		-a 127.0.0.1 -p "${listen_port}" -b "${bootstrap_dns}" -r "${doh_url}" || return 1
+	_i=0
+	while [ "${_i}" -lt 10 ]; do
+		if busybox pgrep -af "${ln_name}" 2>/dev/null | awk '!/pgrep/ && !/awk/ {found=1} END {exit !found}'; then
+			return 0
+		fi
+		_i=$((_i + 1))
+		sleep 0.1 2>/dev/null || sleep 1
+	done
+	return 1
 }
 
 run_ipset_dns_server() {
@@ -865,12 +916,18 @@ stop() {
 	local pid_file pid
 	find "$TMP_PATH" -type f -name '*_plugin.pid' 2>/dev/null | while read -r pid_file; do
 		read -r pid < "$pid_file"
-		if [ -n "$pid" ]; then
-			kill -9 "$pid" >/dev/null 2>&1
-		fi
+		case "$pid" in
+			""|*[!0-9]*) ;;
+			*) kill -TERM "$pid" >/dev/null 2>&1; sleep 1; kill -KILL "$pid" >/dev/null 2>&1 ;;
+		esac
 	done
-	busybox pgrep -af "${CONFIG}/monitor\.sh" 2>/dev/null | awk '!/pgrep/ && !/awk/ {print $1}' | xargs -r kill -9 >/dev/null 2>&1
-	busybox pgrep -af "${TMP_PATH}/" | awk '! /app\.sh|api\.uc|helper_dnsmasq\.uc|rule_update\.uc|tasks\.sh|ujail|pgrep|awk/{print $1}' | xargs -r kill -9 >/dev/null 2>&1
+	busybox pgrep -af "${CONFIG}/monitor\.sh" 2>/dev/null | awk '!/pgrep/ && !/awk/ {print $1}' | xargs -r kill -TERM >/dev/null 2>&1
+	pids_main="$(busybox pgrep -af "${TMP_PATH}/" | awk '! /app\.sh|api\.uc|helper_dnsmasq\.uc|rule_update\.uc|tasks\.sh|ujail|pgrep|awk/{print $1}')"
+	if [ -n "$pids_main" ]; then
+		echo "$pids_main" | xargs -r kill -TERM >/dev/null 2>&1
+		sleep 1
+		echo "$pids_main" | xargs -r kill -KILL >/dev/null 2>&1
+	fi
 	unset V2RAY_LOCATION_ASSET
 	unset XRAY_LOCATION_ASSET
 	unset SS_SYSTEM_DNS_RESOLVER_FORCE_BUILTIN
@@ -1039,12 +1096,12 @@ case $arg1 in
 run_socks)
 	get_direct_dns
 	QUEUE_RUN=0
-	run_socks $@
+	run_socks "$@"
 	;;
 socks_node_switch)
 	get_direct_dns
 	QUEUE_RUN=0
-	socks_node_switch $@
+	socks_node_switch "$@"
 	;;
 start)
 	start "$@"

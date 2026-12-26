@@ -230,8 +230,13 @@ gen_shunt_list() {
 					local outbound="redirect"
 					[ "$shunt_node" = "_direct" ] && outbound="direct"
 					[ "$shunt_node" = "_default" ] && outbound="${default_outbound}"
-					_SHUNT_LIST4="${_SHUNT_LIST4} ${nftset_v4}:${outbound}"
-					_SHUNT_LIST6="${_SHUNT_LIST6} ${nftset_v6}:${outbound}"
+					if [ "$outbound" = "direct" ]; then
+						_SHUNT_DIRECT4="${_SHUNT_DIRECT4} ${nftset_v4}:${outbound}"
+						_SHUNT_DIRECT6="${_SHUNT_DIRECT6} ${nftset_v6}:${outbound}"
+					else
+						_SHUNT_PROXY4="${_SHUNT_PROXY4} ${nftset_v4}:${outbound}"
+						_SHUNT_PROXY6="${_SHUNT_PROXY6} ${nftset_v6}:${outbound}"
+					fi
 					config_n_get $shunt_id ip_list | sed 's/#.*//' | grep -E "(\.((2(5[0-5]|[0-4][0-9]))|[0-1]?[0-9]{1,2})){3}" | insert_nftset $nftset_v4
 					config_n_get $shunt_id ip_list | sed 's/#.*//' | grep -E "([A-Fa-f0-9]{1,4}::?){1,7}[A-Fa-f0-9]{1,4}" | insert_nftset $nftset_v6
 					[ "${enable_geoview_ip}" = "1" ] && {
@@ -245,7 +250,9 @@ gen_shunt_list() {
 				}
 			done
 		}
-		# Tag domain-resolved direct ipsets separately so only pure IP rules bypass Xray in kernel
+		_SHUNT_LIST4="${_SHUNT_PROXY4}${_SHUNT_DIRECT4}"
+		_SHUNT_LIST6="${_SHUNT_PROXY6}${_SHUNT_DIRECT6}"
+		# Append domain-resolved direct ipsets after explicit proxy IP rules so direct domains bypass Xray into PPE
 		local direct_nftset4=$(get_cache_var "node_${node}_direct_nftset4")
 		[ -n "${direct_nftset4}" ] && {
 			gen_nftset $direct_nftset4 ipv4_addr 0 0
@@ -273,9 +280,10 @@ add_shunt_t_rule() {
 			local _set_name=$(echo ${j} | awk -F ':' '{print $1}')
 			local _outbound=$(echo ${j} | awk -F ':' '{print $2}')
 			[ -n "${_set_name}" ] && [ -n "${_outbound}" ] && {
-				[ "${_outbound}" = "direct_domain" ] && continue
 				local _t_arg="${t_jump_args}"
-				[ "${_outbound}" = "direct" ] && _t_arg="counter return"
+				case "${_outbound}" in
+					direct|direct_domain) _t_arg="counter return" ;;
+				esac
 				${t_args} @${_set_name} ${_t_arg} ${t_comment}
 			}
 		done
@@ -491,6 +499,17 @@ load_acl() {
 					continue
 				fi
 				msg="${msg1}${msg}"
+
+				if [ -n "$node" ] && [ "$(config_n_get "$node" protocol)" = "_shunt" ] && [ "$(config_n_get "$node" default_node)" = "_direct" ]; then
+					case "${shunt_list4} ${shunt_list6}" in
+						*:redirect*) ;;
+						*)
+							no_tcp_proxy="1"
+							no_udp_proxy="1"
+							log 2 "${msg}全局直连分流模式，跳过 TPROXY 以启用 PPE 硬件加速"
+							;;
+					esac
+				fi
 
 				[ -n "$tcp_no_redir_ports" ] && [ "$tcp_no_redir_ports" != "disable" ] && [ "$tcp_no_redir_ports" != "none" ] && {
 					if ! has_1_65535 "$tcp_no_redir_ports"; then
@@ -757,14 +776,14 @@ update_lan_sets() {
 
 set_tproxy_sysctl() {
 	# Disable IPv4 rp_filter for TPROXY compatibility.
+	# Scope rp_filter / src_valid_mark relaxation to loopback and active LAN interfaces for TPROXY.
 	sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1
-	sysctl -w net.ipv4.conf.default.rp_filter=0 >/dev/null 2>&1
-	# Tailscale may enable mark-based source validation, which conflicts with TPROXY routing.
 	sysctl -w net.ipv4.conf.all.src_valid_mark=0 >/dev/null 2>&1
-	sysctl -w net.ipv4.conf.default.src_valid_mark=0 >/dev/null 2>&1
-	local f
-	for f in /proc/sys/net/ipv4/conf/*/rp_filter /proc/sys/net/ipv4/conf/*/src_valid_mark; do
-		echo 0 > "$f" 2>/dev/null
+	local _if
+	for _if in lo $(get_lan_devices 2>/dev/null); do
+		[ -n "$_if" ] || continue
+		[ -w "/proc/sys/net/ipv4/conf/${_if}/rp_filter" ] && echo 0 > "/proc/sys/net/ipv4/conf/${_if}/rp_filter" 2>/dev/null
+		[ -w "/proc/sys/net/ipv4/conf/${_if}/src_valid_mark" ] && echo 0 > "/proc/sys/net/ipv4/conf/${_if}/src_valid_mark" 2>/dev/null
 	done
 }
 
@@ -1020,15 +1039,21 @@ add_firewall_rule() {
 
 	load_acl
 
-	filter_direct_node_list </dev/null >/dev/null 2>&1 &
+	filter_direct_node_list </dev/null >/dev/null 2>&1 || true
 
 	direct_users=$(config_n_get @global_forwarding[0] direct_users)
 	direct_groups=$(config_n_get @global_forwarding[0] direct_groups)
 	for u in $direct_users; do
+		case "$u" in
+			''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) continue ;;
+		esac
 		nft "insert rule $NFTABLE_NAME mangle_output meta skuid \"$u\" counter return comment \"ND_DIRECT\""
 		nft "insert rule $NFTABLE_NAME nat_output meta skuid \"$u\" counter return comment \"ND_DIRECT\""
 	done
 	for g in $direct_groups $DIRECT_GID; do
+		case "$g" in
+			''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) continue ;;
+		esac
 		nft "insert rule $NFTABLE_NAME mangle_output meta skgid \"$g\" counter return comment \"ND_DIRECT\""
 		nft "insert rule $NFTABLE_NAME nat_output meta skgid \"$g\" counter return comment \"ND_DIRECT\""
 	done

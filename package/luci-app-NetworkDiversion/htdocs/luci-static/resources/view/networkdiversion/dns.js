@@ -35,9 +35,15 @@ return view.extend({
 		const validateDoh = function(section_id, value) {
 			const v = (value || '').trim();
 			if (!v) return true;
-			const url = v.split(',')[0].trim();
+			const parts = v.split(',');
+			const url = parts[0].trim();
 			if (!/^https:\/\/\S+/i.test(url))
 				return 'DoH 地址必须以 https:// 开头（如需引导 IP 可写成 URL,引导IP）';
+			for (let i = 1; i < parts.length; i++) {
+				const ip = parts[i];
+				if (!ip || !/^[0-9A-Fa-f.:]+$/.test(ip))
+					return 'DoH 引导 IP 格式无效（请勿包含空格，多 IP 用英文逗号分隔）';
+			}
 			return true;
 		};
 
@@ -211,7 +217,7 @@ return view.extend({
 				E('summary', {}, 'DNS 设置使用帮助'),
 				E('div', { 'class': 'nd-help-body' }, [
 					E('ul', {}, [
-						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>基础监听与上游 DNS</strong>：同页集中配置 DNS 劫持/监听端口、直连与远程主备 DNS（UDP / TCP / DoH）、<code>远程 DNS 最小 TTL</code> 与 <code>域名覆盖（Hosts）</code>。'; return d; })() ]),
+						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>基础监听与上游 DNS</strong>：同页集中配置 DNS 劫持/监听端口、直连与远程主备 DNS（UDP / TCP / DoH）、<code>远程 DNS 最小 TTL</code> 与 <code>域名覆盖（Hosts）</code>；开启直连集合（<code>nftset</code>）加速时，直连 DoH 会自动经 <code>https-dns-proxy</code> → <code>dnsmasq</code> 写入白名单集合。'; return d; })() ]),
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>Xray DNS 缓存</strong>：默认启用缓存与乐观缓存（<code>86400</code> 秒有效期），过期时先返回旧记录并在后台刷新以降低首包延迟。'; return d; })() ]),
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>AdGuard Home 缓存清理</strong>：启用后每次启动完成自动调用 <code>POST /control/cache_clear</code>，采用短超时且失败不阻塞启动，结果写入运行日志。'; return d; })() ]),
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>分流模式独立参数</strong>：本页统一管理查询策略、远程 DNS 出口与 EDNS Client IP；<code>并行 DNS 查询</code> 与 <code>域名嗅探</code> 在「分流模式 → 编辑」弹窗内按模式独立配置。'; return d; })() ])

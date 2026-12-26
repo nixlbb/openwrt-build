@@ -1097,7 +1097,14 @@ function showImportModal() {
 					}
 					ui.hideModal();
 					uci.save().then(function() {
-						return uci.apply().catch(function(e) { const m = (e && e.message) ? String(e.message) : String(e || ''); if (/code 5|No data|无已接收数据/i.test(m)) return; throw e; });
+						return uci.apply().catch(function(e) {
+							const m = (e && e.message) ? String(e.message) : String(e || '');
+							if (/^.*\bcode 5\b.*$/i.test(m) && /no data/i.test(m)) {
+								console.warn('[NetworkDiversion] uci.apply returned empty response (code 5):', m);
+								return;
+							}
+							throw e;
+						});
 					}).then(function() {
 						let msg = '成功导入 ' + imported + ' 个节点';
 						if (duplicates > 0) msg += '，跳过 ' + duplicates + ' 个重复节点';
@@ -1769,6 +1776,9 @@ return view.extend({
 			const id = n['.name'];
 			o.value(id, n.remarks || id);
 		});
+		o.validate = function(sid, v) {
+			return (!v || v !== sid) ? true : '前置代理节点不能选择节点自身';
+		};
 		o.depends('chain_proxy', '1');
 
 		o = s.taboption('advanced', form.ListValue, 'to_node', '落地代理节点');
@@ -1779,6 +1789,9 @@ return view.extend({
 			const id = n['.name'];
 			o.value(id, n.remarks || id);
 		});
+		o.validate = function(sid, v) {
+			return (!v || v !== sid) ? true : '落地代理节点不能选择节点自身';
+		};
 		o.depends('chain_proxy', '2');
 
 		o = s.taboption('advanced', form.ListValue, 'domain_strategy', '节点出站域名策略');
@@ -1956,7 +1969,7 @@ return view.extend({
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>TCPing 测速</strong>：点击每行「连接 / 延迟」列的「TCPing」按钮直接测试服务器地址与端口的 TCP 握手延迟（自定义接口显示 <code>—</code>）。'; return d; })() ]),
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>延迟探测与自动切换</strong>：<code>burstObservatory + balancer</code> 自动选优与故障回退已移至「分流模式」页面统一配置。'; return d; })() ]),
 						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>导出与二维码</strong>：点击每行「导出 / 二维码」按钮可在本地离线生成分享链接与 SVG 二维码（无外部依赖），支持一键复制或下载 SVG。'; return d; })() ]),
-						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>协议冲突自动保护</strong>：Vision 仅在 <code>raw + TLS/REALITY</code> 生效；REALITY 仅用于 <code>VLESS/Trojan + raw/gRPC/xHTTP</code>；<code>mKCP</code> 自动关闭 TLS/REALITY；<code>Hysteria2 / HTTP / WireGuard / MASQUE / xHTTP / Vision</code> 自动禁用冲突的 Mux；链式代理自动防自环。'; return d; })() ])
+						E('li', {}, [ (function() { const d = E('span', {}); d.innerHTML = '<strong>协议冲突自动保护</strong>：Vision 仅在 <code>raw + TLS/REALITY</code> 生效；REALITY 仅用于 <code>VLESS/Trojan + raw/gRPC/xHTTP</code>；<code>Hysteria2 / HTTP / WireGuard / MASQUE / xHTTP / Vision</code> 自动禁用冲突的 Mux；链式代理自动防自环。'; return d; })() ])
 					])
 				])
 			]);

@@ -115,7 +115,7 @@ function get_ranked_gh_proxies(u) {
 		let p = candidates[i];
 		let ok_probe = false;
 		for (let attempt = 0; attempt < 2; attempt++) {
-			let out = cmd_out(sprintf('curl -s -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%%{http_code}:%%{time_total}" %s 2>/dev/null', sq(p)));
+			let out = cmd_out(sprintf('curl -s --proto "=http,https" --proto-redir "=http,https" -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%%{http_code}:%%{time_total}" %s 2>/dev/null', sq(p)));
 			let m = match(out, /^([0-9]{3}):([0-9.]+)$/);
 			if (m) {
 				let hc = int(m[1]);
@@ -166,7 +166,7 @@ function curl_download(url, out_file, proxy_list) {
 		let p = list[i];
 		let final_url = (is_gh && p !== '') ? (p + url) : url;
 		let cmd = sprintf(
-			"curl -sL --retry 2 --connect-timeout 5 --max-time 300 --speed-limit 51200 --speed-time 15 " +
+			"curl -sL --proto '=http,https' --proto-redir '=http,https' --retry 2 --connect-timeout 5 --max-time 300 --speed-limit 51200 --speed-time 15 " +
 			"-H 'Accept: */*' -A 'Mozilla/5.0' --dump-header - -w '\\n%%{http_code}' -o %s %s 2>/dev/null",
 			sq(out_file), sq(final_url)
 		);
@@ -258,7 +258,9 @@ function fetch_geofile(geo_name, geo_type, url, asset_location, proxy_list, upda
 				write_log(sprintf('%s 下载或大小校验失败（HTTP %d），切换下一个代理重试...', geo_type, dl.code));
 			continue;
 		}
-		if (expected_sha !== '' && sha256_of(tmp_path) !== expected_sha) {
+		if (expected_sha === '') {
+			write_log('WARN: 未获取到规则 SHA256 摘要，跳过校验：' + url);
+		} else if (sha256_of(tmp_path) !== expected_sha) {
 			if (i + 1 < length(list))
 				write_log(sprintf('%s SHA256 校验不匹配，切换下一个代理重试...', geo_type));
 			continue;
@@ -284,16 +286,18 @@ function fetch_geofile(geo_name, geo_type, url, asset_location, proxy_list, upda
 		if (system(sprintf('mkdir -p %s && cp -f %s %s >/dev/null 2>&1', sq(BACKUP_PATH), sq(asset_path), sq(bak_path))) === 0) {
 			write_log(sprintf('已备份旧版本 %s -> %s', geo_name, bak_path));
 		} else {
-			bak_path = '';
-			write_log(sprintf('警告：备份旧版本 %s 失败，继续更新。', geo_name));
+			write_log(sprintf('错误：备份旧版本 %s 失败，已中止更新以避免损坏。', geo_name));
+			return -1;
 		}
 	}
 
-	if (system(sprintf('mkdir -p %s && mv -f %s %s', sq(asset_location), sq(tmp_path), sq(asset_path))) === 0) {
+	let stage_path = asset_path + '.nd_tmp';
+	if (system(sprintf('mkdir -p %s && cp -f %s %s >/dev/null 2>&1 && mv -f %s %s', sq(asset_location), sq(tmp_path), sq(stage_path), sq(stage_path), sq(asset_path))) === 0) {
 		write_log(sprintf('%s 文件更新成功。', geo_type));
 		push(updated_files, { name: geo_name, asset_path: asset_path, bak_path: bak_path });
 		return 1;
 	}
+	system('rm -f ' + sq(stage_path));
 
 	// Move failed: restore backup immediately if exists
 	if (bak_path !== '' && fs.access(bak_path)) {
@@ -405,8 +409,12 @@ if (updated_count > 0) {
 	}
 	system('ND_FROM_RULE_UPDATE=1 /etc/init.d/networkdiversion restart' + action + ' >/dev/null 2>&1');
 	if (enabled) {
-		system('sleep 2');
-		let alive = system('busybox pgrep -af "/tmp/etc/networkdiversion/.*\\.json" 2>/dev/null | awk \'!/test_node_/ && !/pgrep/ { found=1 } END { exit !found }\'') === 0;
+		let alive = false;
+		for (let _w = 0; _w < 15; _w++) {
+			alive = system('busybox pgrep -af "/tmp/etc/networkdiversion/.*\\.json" 2>/dev/null | awk \'!/test_node_/ && !/pgrep/ { found=1 } END { exit !found }\'') === 0;
+			if (alive) break;
+			system('sleep 1');
+		}
 		if (!alive) {
 			rollback_geofiles(updated_files, action);
 			cleanup_backups(updated_files);

@@ -524,12 +524,17 @@ start_service() {
 	local _bin=""
 	config_get _bin "$CONFIGURATION" binpath "/usr/bin/AdGuardHome"
 	if [ -n "$_bin" ]; then
+		_pids=""
 		for _p in /proc/[0-9]*; do
 			[ "$_p" = "/proc/$$" ] && continue
 			_argv0="$(tr '\000' '\n' < "$_p/cmdline" 2>/dev/null | sed -n '1p')"
-			[ "$_argv0" = "$_bin" ] && kill -9 "${_p##*/}" 2>/dev/null
+			[ "$_argv0" = "$_bin" ] && _pids="${_pids:+${_pids} }${_p##*/}"
 		done
-		sleep 1
+		if [ -n "$_pids" ]; then
+			kill -TERM $_pids 2>/dev/null
+			sleep 1
+			kill -KILL $_pids 2>/dev/null
+		fi
 	fi
 	#what need to do before reload
 	config_get workdir $CONFIGURATION workdir "/etc/AdGuardHome"

@@ -22,7 +22,7 @@ const com = {
 	xray: {
 		name: 'Xray',
 		repo: 'XTLS/Xray-core',
-		get_url: gh_pre_release_url,
+		get_url: gh_release_url,
 		cmd_version: "version 2>/dev/null | awk 'NR==1 {print $2}'",
 		zipped: true,
 		default_path: '/usr/bin/xray',
@@ -313,8 +313,16 @@ function cacheFileCompareToLogic(file, str) {
 	if (old === str) return false;
 	let dir = replace(file, /\/[^\/]+$/, '');
 	if (dir && dir !== file) system('mkdir -p ' + sq(dir));
-	let written = fs.writefile(file, str);
-	if (written === null || written === false) return false;
+	let tmp_f = file + '.tmp';
+	let written = fs.writefile(tmp_f, str);
+	if (written === null || written === false) {
+		system('rm -f ' + sq(tmp_f));
+		return false;
+	}
+	if (system(sprintf('mv -f %s %s >/dev/null 2>&1', sq(tmp_f), sq(file))) !== 0) {
+		system('rm -f ' + sq(tmp_f));
+		return false;
+	}
 	return true;
 }
 
@@ -507,10 +515,10 @@ function curl_fetch(url, out_file, timeout_s) {
 	let t = timeout_s || 30;
 	let cmd;
 	if (out_file) {
-		cmd = sprintf('curl -sSL -m %d --connect-timeout 15 --speed-limit 51200 --speed-time 15 -A "Mozilla/5.0" -o %s -w "%%{http_code}" %s 2>/dev/null',
+		cmd = sprintf('curl -sSL --proto "=http,https" --proto-redir "=http,https" -m %d --connect-timeout 15 --speed-limit 51200 --speed-time 15 -A "Mozilla/5.0" -o %s -w "%%{http_code}" %s 2>/dev/null',
 			t, sq(out_file), sq(url));
 	} else {
-		cmd = sprintf('curl -sSL -m %d --connect-timeout 15 -A "Mozilla/5.0" %s 2>/dev/null', t, sq(url));
+		cmd = sprintf('curl -sSL --proto "=http,https" --proto-redir "=http,https" -m %d --connect-timeout 15 -A "Mozilla/5.0" %s 2>/dev/null', t, sq(url));
 	}
 	return cmd_out(cmd);
 }
@@ -525,7 +533,7 @@ function verify_sha256(file, digest) {
 
 function curl_fetch_with_status(url, timeout_s) {
 	let t = timeout_s || 30;
-	let cmd = sprintf('curl -sSL -m %d --connect-timeout 15 -A "Mozilla/5.0" -w "\n%%{http_code}" %s 2>/dev/null', t, sq(url));
+	let cmd = sprintf('curl -sSL --proto "=http,https" --proto-redir "=http,https" -m %d --connect-timeout 15 -A "Mozilla/5.0" -w "\n%%{http_code}" %s 2>/dev/null', t, sq(url));
 	let p = fs.popen(cmd, 'r');
 	if (!p) return { code: 0, body: '' };
 	let raw = p.read('all') || '';
@@ -583,7 +591,7 @@ function get_ranked_gh_proxies(section_name) {
 		let p = candidates[i];
 		let ok_probe = false;
 		for (let attempt = 0; attempt < 2; attempt++) {
-			let out = cmd_out(sprintf('curl -s -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%%{http_code}:%%{time_total}" %s 2>/dev/null', sq(p)));
+			let out = cmd_out(sprintf('curl -s --proto "=http,https" --proto-redir "=http,https" -o /dev/null --connect-timeout 4 --max-time 8 -A "Mozilla/5.0" -w "%%{http_code}:%%{time_total}" %s 2>/dev/null', sq(p)));
 			let m = match(out, /^([0-9]{3}):([0-9.]+)$/);
 			if (m) {
 				let hc = int(m[1]);
@@ -689,7 +697,7 @@ function to_check(arch, app_name) {
 	if (type(asset.digest) === 'string') digests[asset.browser_download_url] = asset.digest;
 	let _dw = fs.writefile(CACHE_PATH + '/update_' + app_name + '.json', sprintf('%J', digests));
 	if (_dw === null || _dw === false) {
-		log('WARN: failed to persist update digest cache for ' + app_name);
+		log(0, 'WARN: failed to persist update digest cache for ' + app_name);
 	}
 
 	return {
@@ -711,7 +719,8 @@ function to_download(app_name, url, size, task_id) {
 	let digest = digests[url] || '';
 
 	system(sprintf('rm -f /tmp/%s_download.*', sq(app_name)));
-	let tmp_file = '/tmp/' + app_name + '_download.' + (task_id || app_name);
+	let safe_tid = (task_id && match(sprintf('%s', task_id), /^[A-Za-z0-9_-]+$/)) ? sprintf('%s', task_id) : app_name;
+	let tmp_file = '/tmp/' + app_name + '_download.' + safe_tid;
 	if (size && int(size) > 0) {
 		let free_kb = get_free_space('/tmp');
 		if (free_kb > 0 && int(size) > free_kb)
@@ -737,7 +746,9 @@ function to_download(app_name, url, size, task_id) {
 			continue;
 		}
 
-		if (digest !== '' && !verify_sha256(tmp_file, digest)) {
+		if (digest === '') {
+			log(0, 'WARN: 未获取到 SHA256 摘要，跳过校验：' + final_url);
+		} else if (!verify_sha256(tmp_file, digest)) {
 			system('rm -f ' + sq(tmp_file));
 			last_err = '文件 SHA256 校验失败：' + final_url;
 			log(0, last_err);
@@ -809,14 +820,24 @@ function to_move(app_name, file) {
 		if (system(sprintf('cp -f %s %s >/dev/null 2>&1', sq(app_path), sq(bak_path))) === 0) {
 			log(0, sprintf('已备份旧版本 %s -> %s', app_name, bak_path));
 		} else {
-			bak_path = '';
-			log(0, sprintf('警告：备份旧版本 %s 失败，继续安装。', app_name));
+			log(0, sprintf('错误：备份旧版本 %s 失败，已中止安装。', app_name));
+			system(rm_cmd);
+			return { code: 1, error: '备份旧版本失败，已中止安装。' };
 		}
 	}
 
+	let stage_path = app_path + '.nd_tmp';
+	if (system(sprintf('cp -f %s %s >/dev/null 2>&1', sq(bin_path), sq(stage_path))) !== 0) {
+		system('rm -f ' + sq(stage_path));
+		system(rm_cmd);
+		return { code: 1, error: '暂存新文件失败（空间不足或无写权限）：' + app_path };
+	}
+	chmod_755(stage_path);
+
 	if (running) system('/etc/init.d/networkdiversion stop >/dev/null 2>&1');
 
-	let rc = system(sprintf('mv -f %s %s >/dev/null 2>&1', sq(bin_path), sq(app_path)));
+	let rc = system(sprintf('mv -f %s %s >/dev/null 2>&1', sq(stage_path), sq(app_path)));
+	if (rc !== 0) system('rm -f ' + sq(stage_path));
 	chmod_755(app_path);
 	system(rm_cmd);
 
@@ -837,8 +858,12 @@ function to_move(app_name, file) {
 	log(0, sprintf('%s 文件替换成功，正在重启服务...', app_name));
 	system('/etc/init.d/networkdiversion restart >/dev/null 2>&1');
 	if (enabled) {
-		system('sleep 2');
-		let alive = system('busybox pgrep -af "/tmp/etc/networkdiversion/.*\\.json" 2>/dev/null | awk \'!/test_node_/ && !/pgrep/ { found=1 } END { exit !found }\'') === 0;
+		let alive = false;
+		for (let _w = 0; _w < 15; _w++) {
+			alive = system('busybox pgrep -af "/tmp/etc/networkdiversion/.*\\.json" 2>/dev/null | awk \'!/test_node_/ && !/pgrep/ { found=1 } END { exit !found }\'') === 0;
+			if (alive) break;
+			system('sleep 1');
+		}
 		if (!alive) {
 			if (app_name === 'xray') {
 				let asset_dir = uci_get_c('@global_rules[0]', 'v2ray_location_asset') || '/usr/share/Xray/';

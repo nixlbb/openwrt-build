@@ -32,6 +32,20 @@ return view.extend({
 			return true;
 		};
 
+		const isValidPortSpec = function(raw) {
+			const str = String(raw || '').trim();
+			if (!str) return true;
+			return str.split(',').every(function(part) {
+				const p = part.trim();
+				if (!p) return false;
+				const m = p.match(/^(\d+)(?::(\d+))?$/);
+				if (!m) return false;
+				const a = parseInt(m[1], 10);
+				const b = m[2] !== undefined ? parseInt(m[2], 10) : a;
+				return a >= 1 && a <= 65535 && b >= 1 && b <= 65535 && a <= b;
+			});
+		};
+
 		let s, o;
 
 		// 1. 访问控制全局开关 (@global[0])
@@ -54,6 +68,7 @@ return view.extend({
 
 		o = s.taboption('basic', form.Flag, 'enabled', '启用');
 		o.default = o.enabled;
+		o.rmempty = false;
 		o.editable = true;
 
 		o = s.taboption('basic', form.Value, 'remarks', '别名');
@@ -102,24 +117,28 @@ return view.extend({
 
 		o = s.taboption('basic', form.Value, 'tcp_no_redir_ports', 'TCP 不转发端口');
 		o.default = 'disable';
+		o.validate = function(sid, v) { return (!v || v === 'disable' || v === 'none' || isValidPortSpec(v)) ? true : '请输入有效端口/范围（1–65535，如 80,443 或 1:65535）或 disable / none'; };
 		o.modalonly = true;
 		o.depends('mode', '1');
 		o.depends('mode', '2');
 
 		o = s.taboption('basic', form.Value, 'udp_no_redir_ports', 'UDP 不转发端口');
 		o.default = 'disable';
+		o.validate = function(sid, v) { return (!v || v === 'disable' || v === 'none' || isValidPortSpec(v)) ? true : '请输入有效端口/范围（1–65535，如 443 或 1:65535）或 disable / none'; };
 		o.modalonly = true;
 		o.depends('mode', '1');
 		o.depends('mode', '2');
 
 		o = s.taboption('basic', form.Value, 'tcp_redir_ports', 'TCP 转发端口');
 		o.default = '1:65535';
+		o.validate = function(sid, v) { return (!v || isValidPortSpec(v)) ? true : '请输入有效端口/范围（1–65535，如 1:65535 或 80,443）'; };
 		o.modalonly = true;
 		o.depends('mode', '1');
 		o.depends('mode', '2');
 
 		o = s.taboption('basic', form.Value, 'udp_redir_ports', 'UDP 转发端口');
 		o.default = '1:65535';
+		o.validate = function(sid, v) { return (!v || isValidPortSpec(v)) ? true : '请输入有效端口/范围（1–65535，如 1:65535 或 53,443）'; };
 		o.modalonly = true;
 		o.depends('mode', '1');
 		o.depends('mode', '2');
@@ -202,6 +221,7 @@ return view.extend({
 
 		o = ss.option(form.Flag, 'enabled', '启用');
 		o.default = o.enabled;
+		o.rmempty = false;
 		o.editable = true;
 
 		o = ss.option(form.Value, 'port', '监听端口');
@@ -217,7 +237,8 @@ return view.extend({
 
 		o = ss.option(form.Flag, 'bind_local', '仅监听本地（127.0.0.1）',
 			'关闭后将监听 0.0.0.0（无认证，请勿暴露至公网）。');
-		o.default = o.disabled;
+		o.default = o.enabled;
+		o.rmempty = false;
 		o.modalonly = true;
 
 		o = ss.option(form.Value, 'http_port', 'HTTP 监听端口',
@@ -228,6 +249,7 @@ return view.extend({
 
 		o = ss.option(form.Flag, 'log', '启用日志');
 		o.default = o.enabled;
+		o.rmempty = false;
 		o.modalonly = true;
 
 		o = ss.option(form.Flag, 'enable_autoswitch', '自动切换');
@@ -267,6 +289,10 @@ return view.extend({
 
 		o = ss.option(form.Value, 'autoswitch_probe_url', '探测 URL');
 		o.default = 'https://www.google.com/generate_204';
+		o.validate = function(sid, v) {
+			const s = String(v || '').trim();
+			return (!s || /^https?:\/\/\S+$/i.test(s)) ? true : '探测 URL 必须以 http:// 或 https:// 开头';
+		};
 		o.modalonly = true;
 		o.depends('enable_autoswitch', '1');
 

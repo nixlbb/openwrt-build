@@ -84,6 +84,11 @@ function restoreBackupFile(file) {
 			ui.addNotification(null, E('p', '恢复失败：备份文件中没有可识别的合法配置节。'), 'error');
 			return;
 		}
+		const hasGlobal = validSections.some(function(sec) { return sec['.type'] === 'global'; });
+		if (!hasGlobal) {
+			ui.addNotification(null, E('p', '恢复失败：备份文件缺少必需的 global 配置节，已中止以避免清空现有配置。'), 'error');
+			return;
+		}
 		const existing = (uci.sections('networkdiversion') || []).map(function(sec) {
 			return Object.assign({}, sec);
 		});
@@ -173,7 +178,14 @@ function restoreBackupFile(file) {
 			}
 		});
 		uci.save().then(function() {
-			return uci.apply().catch(function(e) { const m = (e && e.message) ? String(e.message) : String(e || ''); if (/code 5|No data|无已接收数据/i.test(m)) return; throw e; });
+			return uci.apply().catch(function(e) {
+				const m = (e && e.message) ? String(e.message) : String(e || '');
+				if (/^.*\bcode 5\b.*$/i.test(m) && /no data/i.test(m)) {
+					console.warn('[NetworkDiversion] uci.apply returned empty response (code 5):', m);
+					return;
+				}
+				throw e;
+			});
 		}).then(function() {
 			const warns = [];
 			if (clearedDangling) warns.push('主节点引用已失效，已自动清空');
@@ -287,6 +299,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'node_socks_bind_local', 'Socks 仅监听本地（127.0.0.1）');
 		o.default = o.enabled;
+		o.rmempty = false;
 		o.description = '开启时主节点 Socks5 仅监听 127.0.0.1（推荐）；关闭后监听 0.0.0.0 允许局域网连接（无认证，请勿暴露公网）。';
 
 		o = s.option(form.Flag, 'client_proxy', '局域网客户端代理');
@@ -301,6 +314,7 @@ return view.extend({
 
 		o = sd.option(form.Flag, 'start_daemon', '开启守护进程');
 		o.default = o.enabled;
+		o.rmempty = false;
 
 		o = sd.option(form.Value, 'start_delay', '开机延迟启动（秒）');
 		o.default = '3';

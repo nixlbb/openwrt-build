@@ -100,9 +100,17 @@ return view.extend({
 
 		o = sf.option(form.DynamicList, 'direct_users', '直连系统用户（本机代理排除）');
 		o.placeholder = '例如 nobody';
+		o.validate = function(sid, v) {
+			const s = String(v || '').trim();
+			return (!s || /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(s)) ? true : '请输入有效的系统用户名（字母、数字、_、.、-）';
+		};
 
 		o = sf.option(form.DynamicList, 'direct_groups', '直连系统用户组（本机代理排除）');
 		o.placeholder = '例如 nogroup';
+		o.validate = function(sid, v) {
+			const s = String(v || '').trim();
+			return (!s || /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(s)) ? true : '请输入有效的系统用户组名（字母、数字、_、.、-）';
+		};
 
 		const sg = m.section(form.NamedSection, '@global[0]', 'global', '直连连通性探测（故障切换用）');
 		sg.anonymous = true;
@@ -112,12 +120,17 @@ return view.extend({
 		o.default = 'https://www.baidu.com';
 		o.placeholder = 'https://www.baidu.com';
 		o.rmempty = true;
+		o.validate = function(sid, v) {
+			const s = String(v || '').trim();
+			return (!s || /^https?:\/\/\S+$/i.test(s)) ? true : '直连探测 URL 必须以 http:// 或 https:// 开头';
+		};
 		o.description = '用于独立 Socks5 自动切换判断本机直连网络是否正常的 HTTP/HTTPS 地址（留空使用默认 https://www.baidu.com）。';
 
 		o = sg.option(form.Value, 'direct_probe_ip', '直连探测 Ping IP');
 		o.default = '223.5.5.5';
 		o.placeholder = '223.5.5.5';
 		o.rmempty = true;
+		o.datatype = 'ipaddr';
 		o.description = '当直连探测 URL 超时时用于 Ping 兜底的 IP（留空则跳过 Ping 检测）。';
 
 		ensureNdCss();

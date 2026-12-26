@@ -91,7 +91,8 @@ del_cache_var() {
 	local key="${1}" _ekey
 	[ -n "${key}" ] && [ -f "${TMP_PATH}/var" ] && {
 		_ekey="$(printf '%s' "${key}" | sed 's/[][\\.^$*+?(){}|/]/\\&/g')"
-		sed -i "/^${_ekey}=/d" "$TMP_PATH/var" >/dev/null 2>&1
+		local _tmp_var="${TMP_PATH}/var.tmp.$$"
+		sed "/^${_ekey}=/d" "$TMP_PATH/var" > "$_tmp_var" 2>/dev/null && mv -f "$_tmp_var" "$TMP_PATH/var" 2>/dev/null || rm -f "$_tmp_var"
 	}
 }
 
@@ -202,7 +203,12 @@ get_geoip() {
 			"ipv4") geoip_type_flag="-ipv6=false" ;;
 			"ipv6") geoip_type_flag="-ipv4=false" ;;
 		esac
-		"$bin" -input "$geoip_path" -list "$geoip_code" $geoip_type_flag -lowmem=true -output ${output_path}
+		local _tmp_geo="${output_path}.tmp.$$"
+		if "$bin" -input "$geoip_path" -list "$geoip_code" $geoip_type_flag -lowmem=true -output "$_tmp_geo" && [ -s "$_tmp_geo" ]; then
+			mv -f "$_tmp_geo" "$output_path" 2>/dev/null || rm -f "$_tmp_geo"
+		else
+			rm -f "$_tmp_geo"
+		fi
 	}
 	[ -s "${output_path}" ] && cat "${output_path}"
 }
@@ -458,11 +464,13 @@ run_process_queue() {
 			icount=$(busybox pgrep -af "${escape_cmd}" 2>/dev/null | awk '!/pgrep/ && !/awk/ {c++} END {print c+0}')
 			if [ "$icount" -eq 0 ]; then
 				case "$cmd" in
-					*';'*|*'&'*|*'|'*|*'`'*|*'$('*)
+					*';'*|*'&'*|*'|'*|*'`'*|*'$'*|*'>'*|*'<'*|*'\'*|*'
+'*)
 						log 1 "Refusing unsafe queued command: ${cmd_check}"
 						;;
 					*)
-						eval "nohup ${cmd} </dev/null >/dev/null 2>&1 &" </dev/null >/dev/null 2>&1 &
+						# shellcheck disable=SC2086
+						nohup $cmd_check </dev/null >/dev/null 2>&1 &
 						;;
 				esac
 			fi
@@ -473,9 +481,16 @@ run_process_queue() {
 }
 
 kill_all() {
-	local pids
+	local pids valid_pids p
 	pids=$(pidof "$@") || return 0
-	[ -n "$pids" ] && kill -9 $pids >/dev/null 2>&1
+	valid_pids=""
+	for p in $pids; do
+		case "$p" in ''|*[!0-9]*) continue ;; *) valid_pids="${valid_pids:+${valid_pids} }${p}" ;; esac
+	done
+	[ -n "$valid_pids" ] || return 0
+	kill -TERM $valid_pids >/dev/null 2>&1
+	sleep 1
+	kill -KILL $valid_pids >/dev/null 2>&1
 }
 
 resolve_net_device() {

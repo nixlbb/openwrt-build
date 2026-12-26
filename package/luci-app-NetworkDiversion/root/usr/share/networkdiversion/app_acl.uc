@@ -44,7 +44,19 @@ function get_new_port() {
 
 function set_cache_var(k, v) {
 	if (k == null || v == null) return;
-	system(sprintf('. %s ; set_cache_var %s %s', sh_quote(UTILS_SH), sh_quote(k), sh_quote(v)));
+	let var_file = TMP_PATH + '/var';
+	system('mkdir -p ' + sh_quote(TMP_PATH));
+	let old = fs.readfile(var_file) || '';
+	let lines = [];
+	let prefix = k + '=';
+	for (let line in split(old, '\n')) {
+		if (line !== '' && substr(line, 0, length(prefix)) !== prefix)
+			push(lines, line);
+	}
+	if (v !== '') push(lines, k + '="' + sh_dq_escape(sprintf('%s', v)) + '"');
+	let tmp_f = var_file + '.tmp';
+	fs.writefile(tmp_f, length(lines) > 0 ? (join('\n', lines) + '\n') : '');
+	system('mv -f ' + sh_quote(tmp_f) + ' ' + sh_quote(var_file));
 }
 
 function is_ipv4(s) {
@@ -273,7 +285,8 @@ function acl_app(l) {
 		let acl_path = TMP_ACL_PATH + '/' + sid;
 		system('mkdir -p ' + sh_quote(acl_path));
 
-		let out = fs.open(acl_path + '/var', 'w');
+		let var_tmp = acl_path + '/var.tmp';
+		let out = fs.open(var_tmp, 'w');
 		if (out) {
 			for (let k2, v2 in v) {
 				if (type(v2) == 'string')
@@ -288,6 +301,7 @@ function acl_app(l) {
 				out.write('redir_port="' + (node.redir_port ?? '') + '"\n');
 			}
 			out.close();
+			system('mv -f ' + sh_quote(var_tmp) + ' ' + sh_quote(acl_path + '/var'));
 		}
 
 		let source_list = 'any';

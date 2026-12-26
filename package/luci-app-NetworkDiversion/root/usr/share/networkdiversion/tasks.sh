@@ -15,6 +15,9 @@ fi
 
 while true
 do
+	if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 1048576 ]; then
+		: > "$LOG_FILE"
+	fi
 
 	if [ "$CFG_UPDATE_INT" -ne 0 ]; then
 

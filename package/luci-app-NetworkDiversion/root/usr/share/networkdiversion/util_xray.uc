@@ -1188,10 +1188,9 @@ function gen_config(var_obj) {
 					push_remote(g.domains, null, true, true, null);
 				}
 			}
-			if (!has_google_rule && has_remote) {
-				push_remote(['geosite:google'], null, true, true, null);
-			}
-			if (has_direct) {
+			// Respect user shunt rules: do not unconditionally force geosite:google to remote.
+			let is_proxy_all_mode = (_cfg_node === 'rulenode_proxy_all');
+			if (has_direct && !is_proxy_all_mode) {
 				push_direct(['geosite:cn'], ['geoip:cn'], true, false);
 			}
 			if (has_remote) {

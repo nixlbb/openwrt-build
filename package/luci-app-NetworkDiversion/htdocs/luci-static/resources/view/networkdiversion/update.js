@@ -191,6 +191,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'geoip_update', '自动更新 GeoIP');
 		o.default = o.enabled;
+		o.rmempty = false;
 
 		o = s.option(form.Value, 'geoip_url', 'GeoIP 下载地址');
 		o.default = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat';
@@ -198,6 +199,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'geosite_update', '自动更新 GeoSite');
 		o.default = o.enabled;
+		o.rmempty = false;
 
 		o = s.option(form.Value, 'geosite_url', 'GeoSite 下载地址');
 		o.default = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat';

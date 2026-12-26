@@ -10,6 +10,10 @@ case "$lines" in
 		;;
 esac
 
+[ -n "$target" ] || exit 1
+case "$target" in
+	*..*) echo "invalid target path" >&2; exit 1 ;;
+esac
 [ -f "$target" ] || exit 0
 
 tmpfile=$(mktemp "${target}.tail.XXXXXX" 2>/dev/null) || tmpfile=$(mktemp /tmp/tailtmp.XXXXXX) || exit 1

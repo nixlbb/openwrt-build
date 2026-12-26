@@ -10,7 +10,7 @@ LUCI_TITLE:=LuCI support for NetworkDiversion (OpenWrt 25.12 Native JS: Xray-onl
 # Bundled aarch64 xray binary; let buildroot assign target arch
 LUCI_DEPENDS:=+coreutils +coreutils-base64 +coreutils-nohup +coreutils-timeout +curl \
 	+ip-full +resolveip +unzip \
-	+dnsmasq-full \
+	+dnsmasq-full +https-dns-proxy \
 	+luci-base +rpcd +jshn +jsonfilter +ucode +ucode-mod-fs +ucode-mod-uci +ca-bundle \
 	+nftables +kmod-nft-socket +kmod-nft-tproxy +kmod-nft-nat
 

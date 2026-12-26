@@ -13,9 +13,10 @@ USE_TABLES=$(get_cache_var "USE_TABLES")
 # LAN address and upstream PD updates can arrive on non-default interfaces.
 case "$USE_TABLES" in nftables|iptables) "${APP_PATH}/${USE_TABLES}.sh" update_lan_sets >/dev/null 2>&1 & ;; esac
 
-default_device=$(ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } exit }')
-default6_device=$(ip -6 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } exit }')
-[ "$default_device" = "$DEVICE" ] || [ "$default6_device" = "$DEVICE" ] || exit 0
+is_default_dev=0
+ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } }' | grep -Fxq "$DEVICE" && is_default_dev=1
+ip -6 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } }' | grep -Fxq "$DEVICE" && is_default_dev=1
+[ "$is_default_dev" = "1" ] || exit 0
 
 if [ "$ACTION" = "ifupdate" ]; then
 	case "$USE_TABLES" in nftables|iptables) "${APP_PATH}/${USE_TABLES}.sh" update_wan_sets >/dev/null 2>&1 & ;; esac

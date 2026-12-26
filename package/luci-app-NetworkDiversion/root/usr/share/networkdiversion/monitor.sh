@@ -27,16 +27,16 @@ while [ "$ENABLED" -eq 1 ]; do
 			cmd_check="$(printf '%s' "$cmd" | sed 's/[[:space:]]*>.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
 			[ -n "$cmd_check" ] || continue
 			if ! busybox ps w 2>/dev/null | grep -vE 'grep -Fq|monitor\.sh' | grep -Fq -- "$cmd_check"; then
-				case "$cmd" in
-					*';'*|*'&'*|*'|'*|*'`'*|*'$('*)
+				case "$cmd_check" in
+					*';'*|*'&'*|*'|'*|*'`'*|*'$('*|*'>'*|*'<'*|*'\n'*)
 						log 0 "拒绝重启包含不安全字符的命令: ${cmd_check}"
 						;;
 					*)
-						log 0 "${cmd} 已崩溃，正在重启。"
+						log 0 "${cmd_check} 已崩溃，正在重启。"
 						if command -v nohup >/dev/null 2>&1; then
-							eval "nohup ${cmd} </dev/null >/dev/null 2>&1 &" 9>&- &
+							nohup $cmd_check </dev/null >/dev/null 2>&1 9>&- &
 						else
-							eval "${cmd} </dev/null >/dev/null 2>&1 &" 9>&- &
+							$cmd_check </dev/null >/dev/null 2>&1 9>&- &
 						fi
 						;;
 				esac

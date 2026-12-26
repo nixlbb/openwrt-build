@@ -99,7 +99,7 @@ cmd_restore_config() {
 	fi
 	rm -rf "$tmp_udir"
 	mkdir -p /etc/samba 2>/dev/null || true
-	[ -f /etc/config/samba4 ] && cp -f /etc/config/samba4 /etc/samba/samba4.bak 2>/dev/null || true
+	[ -f /etc/config/samba4 ] && cp -f /etc/config/samba4 /etc/samba/samba4.bak 2>/dev/null && chmod 0600 /etc/samba/samba4.bak 2>/dev/null || true
 	if ! mv "$tmp_u" /etc/config/samba4; then
 		rm -f "$tmp_u"
 		trap - EXIT
@@ -537,8 +537,9 @@ normalize_path() {
 		/*) ;;
 		*) return 1 ;;
 	esac
+	p="$(printf '%s' "$p" | sed 's://*:/:g')"
 	case "$p" in
-		*..*|*//*)
+		*..*)
 			# 尽量使用 readlink -f 规范化
 			if command -v readlink >/dev/null 2>&1; then
 				p="$(readlink -f "$p" 2>/dev/null || true)"
@@ -564,6 +565,9 @@ is_forbidden_path() {
 	p="$1"
 	[ -n "$p" ] || return 0
 	[ "$p" = "/" ] && return 0
+	case "$p" in
+		/overlay/upper|/overlay/upper/*|/overlay/work|/overlay/work/*) return 0 ;;
+	esac
 	for prefix in $FORBIDDEN_PREFIXES; do
 		case "$p" in
 			"$prefix"|"$prefix"/*) return 0 ;;
@@ -1350,6 +1354,14 @@ cmd_add_user() {
 		json_err "密码不能为空"
 		return
 	fi
+	_nl="$(printf '\nX')"; _nl="${_nl%X}"
+	_cr="$(printf '\r')"
+	case "$pass" in
+		*"$_nl"*|*"$_cr"*)
+			json_err "密码不能包含换行符"
+			return
+			;;
+	esac
 	if is_protected_user "$user"; then
 		json_err "安全保护：禁止通过新增接口创建或覆盖系统账号 $user"
 		return
@@ -1507,6 +1519,14 @@ cmd_set_password() {
 		json_err "密码不能为空"
 		return
 	fi
+	_nl="$(printf '\nX')"; _nl="${_nl%X}"
+	_cr="$(printf '\r')"
+	case "$pass" in
+		*"$_nl"*|*"$_cr"*)
+			json_err "密码不能包含换行符"
+			return
+			;;
+	esac
 	if ! command -v smbpasswd >/dev/null 2>&1; then
 		json_err "未找到 smbpasswd 命令，请确认已安装 samba4-server"
 		return

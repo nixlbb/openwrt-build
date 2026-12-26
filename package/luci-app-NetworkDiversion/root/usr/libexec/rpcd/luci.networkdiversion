@@ -105,16 +105,44 @@ cmd_restart() {
 		uci set "${CONFIG}.@global[0].flush_set=1" >/dev/null 2>&1 || true
 		uci commit "${CONFIG}" >/dev/null 2>&1 || true
 	fi
-	/etc/init.d/networkdiversion restart </dev/null >/dev/null 2>&1 &
+	mkdir -p /tmp/lock 2>/dev/null || true
+	_act_lock="/tmp/lock/${CONFIG}_action.lockdir"
+	if ! mkdir "$_act_lock" 2>/dev/null; then
+		json_init
+		json_add_boolean result 0
+		json_add_boolean busy 1
+		json_add_string error "服务操作正在进行中，请稍后再试"
+		json_dump
+		return
+	fi
+	(
+		trap 'rmdir "$_act_lock" 2>/dev/null || true' EXIT INT TERM
+		/etc/init.d/networkdiversion restart >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
 	json_init
 	json_add_boolean result 1
+	json_add_boolean queued 1
 	json_dump
 }
 
 cmd_stop() {
-	/etc/init.d/networkdiversion stop </dev/null >/dev/null 2>&1 &
+	mkdir -p /tmp/lock 2>/dev/null || true
+	_act_lock="/tmp/lock/${CONFIG}_action.lockdir"
+	if ! mkdir "$_act_lock" 2>/dev/null; then
+		json_init
+		json_add_boolean result 0
+		json_add_boolean busy 1
+		json_add_string error "服务操作正在进行中，请稍后再试"
+		json_dump
+		return
+	fi
+	(
+		trap 'rmdir "$_act_lock" 2>/dev/null || true' EXIT INT TERM
+		/etc/init.d/networkdiversion stop >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
 	json_init
 	json_add_boolean result 1
+	json_add_boolean queued 1
 	json_dump
 }
 
@@ -256,7 +284,6 @@ cmd_reset_default() {
 		json_dump
 		return
 	fi
-	[ -f "$UCI_CONFIG" ] && cp -p "$UCI_CONFIG" "${UCI_CONFIG}.bak" 2>/dev/null || true
 	chmod 0644 "$tmp_cfg" 2>/dev/null || true
 	if ! mv -f "$tmp_cfg" "$UCI_CONFIG" 2>/dev/null; then
 		rm -f "$tmp_cfg"
@@ -267,10 +294,17 @@ cmd_reset_default() {
 		json_dump
 		return
 	fi
-	sync 2>/dev/null || true
+	rm -f "${UCI_CONFIG}.bak" 2>/dev/null || true
 	rm -rf /tmp/etc/networkdiversion_tmp >/dev/null 2>&1 || true
 	rm -f /tmp/run/${CONFIG}_ver_*.cache >/dev/null 2>&1 || true
-	/etc/init.d/networkdiversion restart </dev/null >/dev/null 2>&1 &
+	mkdir -p /tmp/lock 2>/dev/null || true
+	_act_lock="/tmp/lock/${CONFIG}_action.lockdir"
+	(
+		if mkdir "$_act_lock" 2>/dev/null; then
+			trap 'rmdir "$_act_lock" 2>/dev/null || true' EXIT INT TERM
+			/etc/init.d/networkdiversion restart >/dev/null 2>&1
+		fi
+	) </dev/null >/dev/null 2>&1 &
 	json_init
 	json_add_int code 0
 	json_add_boolean result 1

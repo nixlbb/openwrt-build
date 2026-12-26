@@ -299,15 +299,13 @@ return view.extend({
 						return callRestart(doFlush).then(function() {
 							if (flushCb) flushCb.checked = false;
 							ui.addNotification(null, E('p', doFlush ? '正在清空 nftset 集合并重启流量分流服务…' : '正在重启流量分流服务…'), 'info');
-							[1500, 4000, 7000].forEach(function(delay) {
-								window.setTimeout(function() {
-									if (!document.body.contains(container)) return;
-									callStatus().then(function(res) {
-										const oldGrid = container.querySelector('#nd-kpi-grid');
-										if (oldGrid && oldGrid.parentNode) oldGrid.parentNode.replaceChild(renderKpis(res), oldGrid);
-									}).catch(function() {});
-								}, delay);
-							});
+							window.setTimeout(function() {
+								if (!document.body.contains(container)) return;
+								callStatus().then(function(res) {
+									const oldGrid = container.querySelector('#nd-kpi-grid');
+									if (oldGrid && oldGrid.parentNode) oldGrid.parentNode.replaceChild(renderKpis(res), oldGrid);
+								}).catch(function() {});
+							}, 1500);
 						}).catch(function(err) {
 							ui.addNotification(null, E('p', '重启失败：' + (err && err.message ? err.message : String(err))), 'error');
 						});
@@ -318,15 +316,13 @@ return view.extend({
 					'click': ui.createHandlerFn(this, function() {
 						return callStop().then(function() {
 							ui.addNotification(null, E('p', '正在停止流量分流服务…'), 'info');
-							[1500, 4000].forEach(function(delay) {
-								window.setTimeout(function() {
-									if (!document.body.contains(container)) return;
-									callStatus().then(function(res) {
-										const oldGrid = container.querySelector('#nd-kpi-grid');
-										if (oldGrid && oldGrid.parentNode) oldGrid.parentNode.replaceChild(renderKpis(res), oldGrid);
-									}).catch(function() {});
-								}, delay);
-							});
+							window.setTimeout(function() {
+								if (!document.body.contains(container)) return;
+								callStatus().then(function(res) {
+									const oldGrid = container.querySelector('#nd-kpi-grid');
+									if (oldGrid && oldGrid.parentNode) oldGrid.parentNode.replaceChild(renderKpis(res), oldGrid);
+								}).catch(function() {});
+							}, 1500);
 						}).catch(function(err) {
 							ui.addNotification(null, E('p', '停止失败：' + (err && err.message ? err.message : String(err))), 'error');
 						});

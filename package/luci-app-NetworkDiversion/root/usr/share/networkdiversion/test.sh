@@ -10,12 +10,30 @@ test_url() {
 	local timeout=2
 	[ -n "$3" ] && timeout=$3
 	case "$timeout" in ''|*[!0-9]*|0) timeout=2 ;; esac
+	case "$url" in
+		http://*|https://*) ;;
+		*) echo "000"; return 0 ;;
+	esac
 	local extra_params=$4
-	/usr/bin/curl --help all 2>/dev/null | grep -q "\-\-retry-all-errors"
-	[ $? -eq 0 ] && extra_params="--retry-all-errors ${extra_params}"
 	local max_time=$((timeout + 3))
-	# shellcheck disable=SC2086
-	status=$(/usr/bin/curl -I -o /dev/null -skL $extra_params --connect-timeout "${timeout}" --max-time "${max_time}" --retry "${try}" -w '%{http_code}' "$url") || status=000
+	local retry_all=0
+	/usr/bin/curl --help all 2>/dev/null | grep -q "\-\-retry-all-errors" && retry_all=1
+	set -- -I -o /dev/null -sL --proto '=http,https' --proto-redir '=http,https' --connect-timeout "${timeout}" --max-time "${max_time}" --retry "${try}" -w '%{http_code}'
+	[ "$retry_all" = "1" ] && set -- --retry-all-errors "$@"
+	if [ -n "$extra_params" ]; then
+		local _expect_proxy=0
+		for _ep in $extra_params; do
+			if [ "$_expect_proxy" = "1" ]; then
+				case "$_ep" in
+					http://*|https://*|socks5://*|socks5h://*) set -- "$@" "-x" "$_ep" ;;
+				esac
+				_expect_proxy=0
+			elif [ "$_ep" = "-x" ]; then
+				_expect_proxy=1
+			fi
+		done
+	fi
+	status=$(/usr/bin/curl "$@" "$url") || status=000
 	[ -n "$status" ] || status=000
 	case "$status" in
 		204|\
@@ -60,8 +78,11 @@ url_test_node() (
 			esac
 		;;
 	esac
-	# Directly test TCP connect latency to the node server (no external probe URL)
-	local t=$(/usr/bin/curl -s -o /dev/null --connect-timeout 3 --max-time 3 -w "%{time_connect}" "http://${target}:${port}" 2>/dev/null)
+	# Directly test TCP connect latency without sending plaintext HTTP payload when nc is unavailable
+	local t=$(/usr/bin/curl -s -o /dev/null --connect-timeout 3 --max-time 3 -w "%{time_connect}" "telnet://${target}:${port}" 2>/dev/null)
+	if [ -z "$t" ] || [ "$t" = "0" ] || [ "$t" = "0.000000" ] || [ "$t" = "0.000" ]; then
+		t=$(/usr/bin/curl -s -o /dev/null --connect-timeout 3 --max-time 3 -w "%{time_connect}" "http://${target}:${port}" 2>/dev/null)
+	fi
 	if [ -n "$t" ] && [ "$t" != "0" ] && [ "$t" != "0.000000" ] && [ "$t" != "0.000" ]; then
 		echo "tcp:${t}"
 		return 0

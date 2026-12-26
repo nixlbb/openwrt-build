@@ -63,7 +63,7 @@ const PRESET_SHUNT_NODES = {
 		domainStrategy: 'IPIfNonMatch',
 		domain_strategy: 'UseIPv4',
 		domainMatcher: 'hybrid',
-		write_ipset_direct: '0',
+		write_ipset_direct: '1',
 		enable_geoview_ip: '1',
 		dns_parallel_query: '1',
 		sniffing: '1',
@@ -80,7 +80,7 @@ const PRESET_SHUNT_NODES = {
 		domainMatcher: 'hybrid',
 		write_ipset_direct: '0',
 		enable_geoview_ip: '0',
-		dns_parallel_query: '1',
+		dns_parallel_query: '0',
 		sniffing: '1',
 		sniffing_override_dest: '0'
 	},
@@ -95,7 +95,7 @@ const PRESET_SHUNT_NODES = {
 		domainMatcher: 'hybrid',
 		write_ipset_direct: '0',
 		enable_geoview_ip: '0',
-		dns_parallel_query: '1',
+		dns_parallel_query: '0',
 		sniffing: '0',
 		sniffing_override_dest: '0'
 	}
@@ -129,6 +129,7 @@ function showRestorePresetShuntModal() {
 					Object.keys(PRESET_SHUNT_NODES).forEach(function(id) {
 						const preset = PRESET_SHUNT_NODES[id];
 						const existing = uci.get('networkdiversion', id);
+						const preservedDefault = (existing && existing.default_node) ? existing.default_node : '';
 						if (!existing) {
 							uci.add('networkdiversion', 'nodes', id);
 						} else {
@@ -139,11 +140,17 @@ function showRestorePresetShuntModal() {
 						Object.keys(preset).forEach(function(k) {
 							uci.set('networkdiversion', id, k, preset[k]);
 						});
+						if (!preset.default_node && preservedDefault && uci.get('networkdiversion', preservedDefault)) {
+							uci.set('networkdiversion', id, 'default_node', preservedDefault);
+						}
 					});
 					uci.save().then(function() {
 						return uci.apply().catch(function(e) {
 							const msg = (e && e.message) ? String(e.message) : String(e || '');
-							if (/code 5|No data|无已接收数据/i.test(msg)) return;
+							if (/^.*\bcode 5\b.*$/i.test(msg) && /no data/i.test(msg)) {
+								console.warn('[NetworkDiversion] uci.apply returned empty response (code 5):', msg);
+								return;
+							}
 							throw e;
 						});
 					}).then(function() {
@@ -168,7 +175,10 @@ function activateMode(sid, label) {
 	return uci.save().then(function() {
 		return uci.apply().catch(function(e) {
 			const msg = (e && e.message) ? String(e.message) : String(e || '');
-			if (/code 5|No data|无已接收数据/i.test(msg)) return;
+			if (/^.*\bcode 5\b.*$/i.test(msg) && /no data/i.test(msg)) {
+				console.warn('[NetworkDiversion] uci.apply returned empty response (code 5):', msg);
+				return;
+			}
 			throw e;
 		});
 	}).then(function() {
@@ -369,10 +379,12 @@ return view.extend({
 		o = s.taboption('basic', form.Flag, 'write_ipset_direct', '写入直连集合（nftset）');
 		o.modalonly = true;
 		o.default = o.enabled;
+		o.rmempty = false;
 
 		o = s.taboption('basic', form.Flag, 'enable_geoview_ip', '启用 Geoview 提取 IP');
 		o.modalonly = true;
 		o.default = o.enabled;
+		o.rmempty = false;
 
 		o = s.taboption('basic', form.Value, 'shunt_group', '分流规则分组筛选');
 		o.modalonly = true;

@@ -13,20 +13,27 @@ test_url() {
 	local url="$1"
 	local try="${2:-1}"
 	local timeout="${3:-2}"
-	local extra_params="$4"
+	local proxy_url="$4"
 	local repeat="$5"
+
+	case "$url" in
+		http://*|https://*) ;;
+		*) printf '000'; return 0 ;;
+	esac
 
 	if [ -z "$curl_retry_all_errors" ]; then
 		if /usr/bin/curl --help all 2>/dev/null | grep -q "\-\-retry-all-errors"; then
 			curl_retry_all_errors=1
 		fi
 	fi
-	[ "$curl_retry_all_errors" = "1" ] && extra_params="--retry-all-errors ${extra_params}"
 
 	local max_time=$((timeout + 3))
 	local retry_max_time=$((max_time * (try + 1) + try))
 	curl_test() {
-		/usr/bin/curl -skIL -A 'Mozilla/5.0' -o /dev/null ${extra_params} --max-time ${max_time} --connect-timeout ${timeout} --retry ${try} --retry-delay 1 --retry-max-time ${retry_max_time} -w "%{http_code}" "$url" 8>&- 9>&-
+		set -- -sIL -A 'Mozilla/5.0' -o /dev/null --max-time "${max_time}" --connect-timeout "${timeout}" --retry "${try}" --retry-delay 1 --retry-max-time "${retry_max_time}" -w "%{http_code}"
+		[ "$curl_retry_all_errors" = "1" ] && set -- --retry-all-errors "$@"
+		[ -n "$proxy_url" ] && set -- -x "$proxy_url" "$@"
+		/usr/bin/curl "$@" "$url" 8>&- 9>&-
 	}
 
 	local status
@@ -42,7 +49,7 @@ test_url() {
 
 test_proxy() {
 	local result=0
-	local status=$(test_url "${probe_url}" ${retry_num} ${connect_timeout} "-x socks5h://127.0.0.1:${socks_port}")
+	local status=$(test_url "${probe_url}" "${retry_num}" "${connect_timeout}" "socks5h://127.0.0.1:${socks_port}")
 	if [ "$status" = "200" ]; then
 		result=0
 	else
@@ -77,11 +84,16 @@ test_node() {
 			NO_REC_PROCESS=1 "$APP_FILE" run_socks flag="$test_flag" node="$node_id" bind=127.0.0.1 socks_port="$_tmp_port" config_file="${test_flag}.json" 8>&- 9>&-
 			sleep 2s 8>&- 9>&-
 			curlx="socks5h://127.0.0.1:${_tmp_port}"
-			_proxy_status=$(test_url "${probe_url}" ${retry_num} ${connect_timeout} "-x $curlx" 1)
+			_proxy_status=$(test_url "${probe_url}" "${retry_num}" "${connect_timeout}" "$curlx" 1)
 			# Clean up auxiliary test process PID file if present.
 			pid_file="${TMP_PATH}/${test_flag}_plugin.pid"
-			[ -s "$pid_file" ] && kill -9 "$(head -n 1 "$pid_file")" >/dev/null 2>&1
-			busybox pgrep -af "${TMP_PATH}/${test_flag}[._]" 2>/dev/null | awk '!/socks_auto_switch\.sh/ && !/pgrep/ && !/awk/ {print $1}' | xargs -r kill -9 >/dev/null 2>&1
+			[ -s "$pid_file" ] && kill -TERM "$(head -n 1 "$pid_file")" >/dev/null 2>&1
+			pids_t="$(busybox pgrep -af "${TMP_PATH}/${test_flag}[._]" 2>/dev/null | awk '!/socks_auto_switch\.sh/ && !/pgrep/ && !/awk/ {print $1}')"
+			if [ -n "$pids_t" ]; then
+				echo "$pids_t" | xargs -r kill -TERM >/dev/null 2>&1
+				sleep 1
+				echo "$pids_t" | xargs -r kill -KILL >/dev/null 2>&1
+			fi
 			rm -f "$TMP_PATH/${test_flag}"*.*
 			if [ "${_proxy_status}" = "200" ]; then
 				exit 0
@@ -206,7 +218,14 @@ start() {
 	restore_switch=$(config_n_get $id autoswitch_restore_switch 0)
 	probe_url=$(config_n_get $id autoswitch_probe_url "https://www.google.com/generate_204")
 	direct_probe_url=$(config_n_get $id autoswitch_direct_probe_url "$(config_n_get @global[0] direct_probe_url "https://www.baidu.com")")
+	case "$direct_probe_url" in
+		http://*|https://*) ;;
+		*) direct_probe_url="https://www.baidu.com" ;;
+	esac
 	direct_probe_ip=$(config_n_get $id autoswitch_direct_probe_ip "$(config_n_get @global[0] direct_probe_ip "223.5.5.5")")
+	case "$direct_probe_ip" in
+		""|*[!0-9.:a-fA-F]*) direct_probe_ip="" ;;
+	esac
 	backup_node=$(ucode "${APP_PATH}/api.uc" get_socks_backup_nodes "${id}")
 	if [ -n "$backup_node" ]; then
 		backup_node_num=$(printf "%s\n" "$backup_node" | wc -w)
