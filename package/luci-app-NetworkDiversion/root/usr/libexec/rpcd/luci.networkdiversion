@@ -1,0 +1,743 @@
+#!/bin/sh
+# POSIX sh rpcd backend for luci-app-NetworkDiversion (OpenWrt 25.12)
+# Migrated from root/usr/share/rpcd/ucode/networkdiversion.uc for local sh simulation
+
+. /usr/share/libubox/jshn.sh
+
+CONFIG="networkdiversion"
+LOG_FILE="/tmp/log/networkdiversion.log"
+DEF_CONFIG="/usr/share/networkdiversion/0_default_config"
+UCI_CONFIG="/etc/config/networkdiversion"
+MAX_LOG_BYTES=262144
+
+read_input() {
+	cat
+}
+
+cmd_list() {
+	cat <<'ND_LIST_EOF'
+{
+	"status": {},
+	"restart": { "flush_set": 0 },
+	"stop": {},
+	"get_log": {},
+	"clear_log": {},
+	"update_rules": {},
+	"check_app": { "app": "str" },
+	"reset_default": {},
+	"update_app": { "app": "str", "force": false },
+	"url_test_node": { "node": "str" },
+	"test_route": { "target": "str", "skip_dns": false }
+}
+ND_LIST_EOF
+}
+
+cmd_status() {
+	enabled=0
+	[ "$(uci -q get "${CONFIG}.@global[0].enabled" 2>/dev/null)" = "1" ] && enabled=1
+
+	node_id="$(uci -q get "${CONFIG}.@global[0].node" 2>/dev/null || true)"
+	node_remark=""
+	case "$node_id" in
+		''|*[!A-Za-z0-9_@\[\]-]*) ;;
+		*) node_remark="$(uci -q get "${CONFIG}.${node_id}.remarks" 2>/dev/null || printf '%s' "$node_id")" ;;
+	esac
+
+	xray_bin="$(uci -q get "${CONFIG}.@global_app[0].xray_file" 2>/dev/null || true)"
+	[ -n "$xray_bin" ] || xray_bin="/usr/bin/xray"
+	geoview_bin="$(uci -q get "${CONFIG}.@global_app[0].geoview_file" 2>/dev/null || true)"
+	[ -n "$geoview_bin" ] || geoview_bin="/usr/bin/geoview"
+
+	running=0
+	if busybox pgrep -af "/tmp/etc/networkdiversion/.*\.json" 2>/dev/null | awk '!/test_node_/ && !/pgrep/ { found=1 } END { exit !found }'; then
+		running=1
+	fi
+
+	_get_bin_ver() {
+		_b="$1"; _arg="$2"; _cf="/tmp/run/${CONFIG}_ver_${3}.cache"
+		[ -x "$_b" ] || return 0
+		_sz="$(wc -c < "$_b" 2>/dev/null | awk '{print $1}')"
+		_sig="${_b}:${_sz:-0}:$(date -r "$_b" +%s 2>/dev/null || echo 0)"
+		if [ -s "$_cf" ] && [ "$(head -n 1 "$_cf" 2>/dev/null)" = "$_sig" ]; then
+			sed -n '2p' "$_cf" 2>/dev/null
+			return 0
+		fi
+		_v="$("$1" "$_arg" 2>/dev/null | head -n 1 || true)"
+		if [ -n "$_v" ]; then
+			mkdir -p /tmp/run 2>/dev/null || true
+			printf '%s\n%s\n' "$_sig" "$_v" > "$_cf" 2>/dev/null || true
+		fi
+		printf '%s' "$_v"
+	}
+	xray_ver="$(_get_bin_ver "$xray_bin" version xray)"
+	geoview_ver="$(_get_bin_ver "$geoview_bin" -version geoview)"
+
+	updating_rules=0
+	[ -d "/tmp/lock/${CONFIG}_rule.lockdir" ] && updating_rules=1
+	updating_xray=0
+	[ -d "/tmp/lock/${CONFIG}_app_xray.lockdir" ] && updating_xray=1
+	updating_geoview=0
+	[ -d "/tmp/lock/${CONFIG}_app_geoview.lockdir" ] && updating_geoview=1
+
+	json_init
+	json_add_boolean enabled "$enabled"
+	json_add_boolean running "$running"
+	json_add_boolean updating_rules "$updating_rules"
+	json_add_boolean updating_xray "$updating_xray"
+	json_add_boolean updating_geoview "$updating_geoview"
+	json_add_string node_id "$node_id"
+	json_add_string node_remark "$node_remark"
+	json_add_string xray_version "$xray_ver"
+	json_add_string geoview_version "$geoview_ver"
+	json_dump
+}
+
+cmd_restart() {
+	_req=""
+	_flush=""
+	if [ ! -t 0 ]; then
+		_req="$(cat 2>/dev/null || true)"
+	fi
+	if [ -n "$_req" ]; then
+		_flush="$(printf '%s' "$_req" | jsonfilter -e '@.flush_set' 2>/dev/null || true)"
+	fi
+	if [ "$_flush" = "1" ] || [ "$_flush" = "true" ]; then
+		uci set "${CONFIG}.@global[0].flush_set=1" >/dev/null 2>&1 || true
+		uci commit "${CONFIG}" >/dev/null 2>&1 || true
+	fi
+	/etc/init.d/networkdiversion restart </dev/null >/dev/null 2>&1 &
+	json_init
+	json_add_boolean result 1
+	json_dump
+}
+
+cmd_stop() {
+	/etc/init.d/networkdiversion stop </dev/null >/dev/null 2>&1 &
+	json_init
+	json_add_boolean result 1
+	json_dump
+}
+
+cmd_get_log() {
+	ucode -e '
+		let fs = require("fs");
+		let path = ARGV[0];
+		let max_bytes = +ARGV[1] || 262144;
+		if (max_bytes < 1) max_bytes = 262144;
+		if (max_bytes > 262144) max_bytes = 262144;
+		let content = "";
+		if (fs.access(path)) {
+			let f = fs.open(path, "r");
+			if (f) {
+				let st = fs.stat(path);
+				let sz = st ? st.size : 0;
+				if (sz > max_bytes) {
+					f.seek(sz - max_bytes, 0);
+					let chunk = f.read(max_bytes) || "";
+					let nl = index(chunk, "\n");
+					content = (nl >= 0) ? substr(chunk, nl + 1) : chunk;
+				} else {
+					content = f.read(max_bytes) || "";
+				}
+				f.close();
+			}
+		}
+		print(sprintf("%J\n", { log: content }));
+	' "$LOG_FILE" "$MAX_LOG_BYTES"
+}
+
+cmd_clear_log() {
+	mkdir -p /tmp/log 2>/dev/null || true
+	: > "$LOG_FILE" 2>/dev/null || true
+	json_init
+	json_add_boolean result 1
+	json_dump
+}
+
+cmd_update_rules() {
+	mkdir -p /tmp/lock 2>/dev/null || true
+	lockdir="/tmp/lock/${CONFIG}_rule.lockdir"
+	start_lock="/tmp/lock/${CONFIG}_rule_start.lockdir"
+	if [ -d "$lockdir" ] || [ -d "$start_lock" ]; then
+		if ! busybox pgrep -af "rule_update\.uc" 2>/dev/null | awk '!/pgrep/ && !/awk/ {found=1} END {exit !found}'; then
+			if [ -d "$start_lock" ] && [ -n "$(find "$start_lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+				rm -rf "$start_lock" 2>/dev/null || true
+			fi
+			if [ -d "$lockdir" ] && [ -n "$(find "$lockdir" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+				rm -rf "$lockdir" 2>/dev/null || true
+			fi
+		fi
+	fi
+	if [ -d "$lockdir" ] || ! mkdir "$start_lock" 2>/dev/null; then
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_boolean busy 1
+		json_add_string error "规则更新任务正在进行中，请稍后再试"
+		json_dump
+		return
+	fi
+	(
+		trap 'rmdir "$start_lock" 2>/dev/null || true' EXIT INT TERM
+		ucode /usr/share/networkdiversion/rule_update.uc log geoip,geosite >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
+	json_init
+	json_add_int code 0
+	json_add_boolean result 1
+	json_dump
+}
+
+cmd_check_app() {
+	input="$(read_input)"
+	app="$(printf '%s' "$input" | jsonfilter -e '@.app' 2>/dev/null || true)"
+	if [ "$app" != "xray" ] && [ "$app" != "geoview" ]; then
+		json_init
+		json_add_int code 1
+		json_add_string error "Unsupported app"
+		json_dump
+		return
+	fi
+	out="$(ucode /usr/share/networkdiversion/api.uc check_app_json "$app" 2>/dev/null || true)"
+	if [ -z "$out" ]; then
+		json_init
+		json_add_int code 1
+		json_add_string app "$app"
+		json_add_string error "版本检查执行失败或无响应"
+		json_dump
+		return
+	fi
+	# 单次 ucode 解析 code 并注入 result 字段
+	merged="$(ND_CHECK_OUT="$out" ucode -e '
+		let raw = getenv("ND_CHECK_OUT") || "";
+		let obj = null;
+		try { obj = json(raw); } catch (e) {}
+		if (type(obj) !== "object" || type(obj.code) !== "int") { exit(1); }
+		obj.result = (obj.code === 0);
+		print(sprintf("%J", obj));
+	' 2>/dev/null || true)"
+	if [ -n "$merged" ]; then
+		printf '%s\n' "$merged"
+	else
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_string app "$app"
+		json_add_string error "版本检查返回内容不是有效 JSON"
+		json_dump
+	fi
+}
+
+cmd_reset_default() {
+	if [ ! -s "$DEF_CONFIG" ]; then
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_string error "未找到默认配置文件或内容为空"
+		json_dump
+		return
+	fi
+	def_dir="$(dirname "$DEF_CONFIG")"
+	def_base="$(basename "$DEF_CONFIG")"
+	if command -v uci >/dev/null 2>&1 && ! uci -q -c "$def_dir" show "$def_base" >/dev/null 2>&1; then
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_string error "默认配置文件格式校验失败"
+		json_dump
+		return
+	fi
+	tmp_cfg="${UCI_CONFIG}.nd.$$"
+	if ! cp -f "$DEF_CONFIG" "$tmp_cfg" 2>/dev/null || [ ! -s "$tmp_cfg" ]; then
+		rm -f "$tmp_cfg"
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_string error "写入临时配置文件失败"
+		json_dump
+		return
+	fi
+	[ -f "$UCI_CONFIG" ] && cp -p "$UCI_CONFIG" "${UCI_CONFIG}.bak" 2>/dev/null || true
+	chmod 0644 "$tmp_cfg" 2>/dev/null || true
+	if ! mv -f "$tmp_cfg" "$UCI_CONFIG" 2>/dev/null; then
+		rm -f "$tmp_cfg"
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_string error "原子替换默认配置失败"
+		json_dump
+		return
+	fi
+	sync 2>/dev/null || true
+	rm -rf /tmp/etc/networkdiversion_tmp >/dev/null 2>&1 || true
+	rm -f /tmp/run/${CONFIG}_ver_*.cache >/dev/null 2>&1 || true
+	/etc/init.d/networkdiversion restart </dev/null >/dev/null 2>&1 &
+	json_init
+	json_add_int code 0
+	json_add_boolean result 1
+	json_dump
+}
+
+cmd_update_app() {
+	input="$(read_input)"
+	app="$(printf '%s' "$input" | jsonfilter -e '@.app' 2>/dev/null || true)"
+	force_raw="$(printf '%s' "$input" | jsonfilter -e '@.force' 2>/dev/null || true)"
+	if [ "$app" != "xray" ] && [ "$app" != "geoview" ]; then
+		json_init
+		json_add_int code 1
+		json_add_string error "Unsupported app"
+		json_dump
+		return
+	fi
+	force_flag=0
+	case "$force_raw" in
+		true|1) force_flag=1 ;;
+	esac
+	mkdir -p /tmp/lock 2>/dev/null || true
+	app_lockdir="/tmp/lock/${CONFIG}_app_${app}.lockdir"
+	if [ -d "$app_lockdir" ] && ! busybox pgrep -af "api\.uc update_app ${app}" 2>/dev/null | awk '!/pgrep/ && !/awk/ {found=1} END {exit !found}'; then
+		if [ -n "$(find "$app_lockdir" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+			rm -rf "$app_lockdir" 2>/dev/null || true
+		fi
+	fi
+	if ! mkdir "$app_lockdir" 2>/dev/null; then
+		json_init
+		json_add_int code 1
+		json_add_boolean result 0
+		json_add_boolean busy 1
+		json_add_string app "$app"
+		json_add_string error "${app} 更新任务正在进行中，请勿重复提交"
+		json_dump
+		return
+	fi
+	(
+		trap 'rmdir "$app_lockdir" 2>/dev/null || true' EXIT INT TERM
+		ucode /usr/share/networkdiversion/api.uc update_app "$app" "$force_flag" >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
+	json_init
+	json_add_int code 0
+	json_add_boolean result 1
+	json_add_string app "$app"
+	json_add_boolean force "$force_flag"
+	json_dump
+}
+
+cmd_url_test_node() {
+	input="$(read_input)"
+	node_id="$(printf '%s' "$input" | jsonfilter -e '@.node' 2>/dev/null || true)"
+	if ! printf '%s' "$node_id" | grep -Eq '^[a-zA-Z0-9_-]+$'; then
+		json_init
+		json_add_int code 1
+		json_add_string error "无效的节点 ID"
+		json_dump
+		return
+	fi
+	out="$(timeout 15 sh /usr/share/networkdiversion/test.sh url_test_node "$node_id" 2>/dev/null | tail -n 1 || true)"
+	case "$out" in
+		udp:*)
+			json_init
+			json_add_int code 1
+			json_add_string mode "udp"
+			json_add_int ms 0
+			json_add_string error "UDP 协议节点不支持 TCPing"
+			json_dump
+			return
+			;;
+		tcp:*)
+			sec="${out#tcp:}"
+			case "$sec" in
+				''|*[!0-9.]*|*.*.*)
+					json_init
+					json_add_int code 1
+					json_add_string mode "tcp"
+					json_add_int ms 0
+					json_add_string error "节点测速返回延迟格式无效"
+					json_dump
+					return
+					;;
+			esac
+			ms="$(awk -v s="$sec" 'BEGIN { m = int(s * 1000 + 0.5); if (m < 1) m = 1; print m }')"
+			json_init
+			json_add_int code 0
+			json_add_string mode "tcp"
+			json_add_int ms "$ms"
+			json_dump
+			return
+			;;
+		*:*)
+			hc="${out%%:*}"
+			sec="${out#*:}"
+			case "$hc" in
+				''|*[!0-9]*) ;;
+				*)
+					case "$sec" in
+						''|*[!0-9.]*|*.*.*)
+							sec="0"
+							;;
+					esac
+					ms="$(awk -v s="$sec" 'BEGIN { print int(s * 1000 + 0.5) }')"
+					json_init
+					if [ "$hc" -eq 200 ] || [ "$hc" -eq 204 ]; then
+						json_add_int code 0
+					else
+						json_add_int code 1
+					fi
+					json_add_string mode "http"
+					json_add_int http_code "$hc"
+					json_add_int ms "$ms"
+					json_dump
+					return
+					;;
+			esac
+			;;
+	esac
+	json_init
+	json_add_int code 1
+	json_add_string mode "tcp"
+	json_add_int ms 0
+	json_add_string error "无法连接节点服务器或连接超时"
+	json_dump
+}
+
+
+cmd_test_route() {
+	input="$(read_input)"
+	target="$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null || true)"
+	skip_dns_raw="$(printf '%s' "$input" | jsonfilter -e '@.skip_dns' 2>/dev/null || true)"
+	skip_dns=0
+	case "$skip_dns_raw" in true|1) skip_dns=1 ;; esac
+	target="$(printf '%s' "$target" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+	if [ -z "$target" ] || ! printf '%s' "$target" | grep -Eq '^[A-Za-z0-9._:-]+$'; then
+		json_init
+		json_add_int code 1
+		json_add_string error "请输入有效的域名或 IP 地址"
+		json_dump
+		return
+	fi
+	out="$(ND_TEST_TARGET="$target" ND_SKIP_DNS="$skip_dns" ucode -e '
+		import { cursor } from "uci";
+		import * as fs from "fs";
+
+		let target = lc(trim(getenv("ND_TEST_TARGET") || ""));
+		let is_ipv4 = match(target, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/) != null;
+		let is_ipv6 = (index(target, ":") >= 0);
+		let is_ip = is_ipv4 || is_ipv6;
+		let target_type = is_ip ? "ip" : "domain";
+
+		function ip4_to_int(s) {
+			let m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+			if (!m) return null;
+			let a = int(m[1]), b = int(m[2]), c = int(m[3]), d = int(m[4]);
+			if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+			return (((a * 256) + b) * 256 + c) * 256 + d;
+		}
+		function ip4_in_cidr(ip_str, cidr) {
+			let parts = split(cidr, "/");
+			if (length(parts) !== 2) return false;
+			let ipn = ip4_to_int(ip_str);
+			let netn = ip4_to_int(parts[0]);
+			let pfx = int(parts[1]);
+			if (ipn == null || netn == null || pfx < 0 || pfx > 32) return false;
+			let step = 1;
+			for (let k = 0; k < (32 - pfx); k++) step *= 2;
+			return int(ipn / step) === int(netn / step);
+		}
+		function ip6_to_groups(s) {
+			let addr = lc(trim(s));
+			let zidx = index(addr, "%");
+			if (zidx >= 0) addr = substr(addr, 0, zidx);
+			if (addr === "") return null;
+			// Normalize IPv4-mapped IPv6 (e.g. ::ffff:1.2.3.4) to hex groups
+			let vm = match(addr, /^(.*:)([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$/);
+			if (vm) {
+				let o = split(vm[2], ".");
+				let ok4 = (length(o) === 4);
+				for (let oi = 0; oi < 4 && ok4; oi++) {
+					let ov = int(o[oi]);
+					if (ov < 0 || ov > 255) ok4 = false;
+				}
+				if (!ok4) return null;
+				addr = vm[1] + sprintf("%x:%x", (int(o[0]) * 256) + int(o[1]), (int(o[2]) * 256) + int(o[3]));
+			}
+			let halves = split(addr, "::");
+			if (length(halves) > 2) return null;
+			let left = halves[0] !== "" ? split(halves[0], ":") : [];
+			let right = (length(halves) === 2 && halves[1] !== "") ? split(halves[1], ":") : [];
+			let missing = 8 - length(left) - length(right);
+			if ((length(halves) === 1 && length(left) !== 8) || (length(halves) === 2 && missing < 0)) return null;
+			let full = [];
+			for (let g in left) push(full, g);
+			if (length(halves) === 2) {
+				for (let k = 0; k < missing; k++) push(full, "0");
+			}
+			for (let g in right) push(full, g);
+			if (length(full) !== 8) return null;
+			let out = [];
+			for (let g in full) {
+				if (match(g, /^[0-9a-f]{1,4}$/) == null) return null;
+				push(out, hex(g));
+			}
+			return out;
+		}
+		function ip6_in_cidr(ip_str, cidr) {
+			let parts = split(cidr, "/");
+			if (length(parts) !== 2) return false;
+			if (match(parts[1], /^[0-9]+$/) == null) return false;
+			let pfx = int(parts[1]);
+			if (pfx < 0 || pfx > 128) return false;
+			let a = ip6_to_groups(ip_str);
+			let b = ip6_to_groups(parts[0]);
+			if (!a || !b) return false;
+			let rem = pfx;
+			for (let idx = 0; idx < 8 && rem > 0; idx++) {
+				if (rem >= 16) {
+					if (a[idx] !== b[idx]) return false;
+					rem -= 16;
+				} else {
+					let step = 1;
+					for (let k = 0; k < (16 - rem); k++) step *= 2;
+					if (int(a[idx] / step) !== int(b[idx] / step)) return false;
+					rem = 0;
+				}
+			}
+			return true;
+		}
+		function sq(s) {
+			return "\x27" + replace(sprintf("%s", s ?? ""), /\x27/g, "\x27\\\x27\x27") + "\x27";
+		}
+
+		let u = cursor();
+		u.load("networkdiversion");
+		let mode_id = trim(sprintf("%s", u.get("networkdiversion", "@global[0]", "node") ?? ""));
+		let mode_sec = mode_id ? u.get_all("networkdiversion", mode_id) : null;
+		let mode_remark = (mode_sec && mode_sec.remarks) ? mode_sec.remarks : mode_id;
+		let def_node = (mode_sec && mode_sec.default_node) ? mode_sec.default_node : "";
+		let shunt_group = (mode_sec && mode_sec.shunt_group) ? trim(mode_sec.shunt_group) : "";
+		let allowed_groups = {};
+		if (shunt_group !== "") {
+			for (let g in split(shunt_group, ",")) {
+				let gg = trim(g);
+				if (gg !== "") allowed_groups[gg] = true;
+			}
+		}
+
+		let geoview_bin = trim(sprintf("%s", u.get("networkdiversion", "@global_app[0]", "geoview_file") ?? "")) || "/usr/bin/geoview";
+		let asset_dir = trim(sprintf("%s", u.get("networkdiversion", "@global_rules[0]", "v2ray_location_asset") ?? "")) || "/usr/share/Xray/";
+		if (substr(asset_dir, -1) !== "/") asset_dir += "/";
+		let has_geoview = fs.access(geoview_bin);
+
+		let geo_lookup_cache = {};
+		function get_geoview_tags(kind) {
+			if (exists(geo_lookup_cache, kind)) return geo_lookup_cache[kind];
+			let res_obj = { set: {}, list: [] };
+			if (!has_geoview) { geo_lookup_cache[kind] = res_obj; return res_obj; }
+			let dat = asset_dir + (kind === "geosite" ? "geosite.dat" : "geoip.dat");
+			if (!fs.access(dat)) { geo_lookup_cache[kind] = res_obj; return res_obj; }
+			let cmd = sprintf("%s -input %s -type %s -action lookup -value %s 2>/dev/null",
+				sq(geoview_bin), sq(dat), sq(kind), sq(target));
+			let p = fs.popen(cmd, "r");
+			if (p) {
+				let raw = trim(p.read("all") || "");
+				let rc = p.close();
+				if (rc === 0 && raw !== "") {
+					for (let tok in split(raw, /[ \t\r\n]+/)) {
+						let t = uc(trim(tok));
+						if (t !== "" && !exists(res_obj.set, t)) {
+							res_obj.set[t] = true;
+							push(res_obj.list, t);
+						}
+					}
+				}
+			}
+			geo_lookup_cache[kind] = res_obj;
+			return res_obj;
+		}
+		function match_geoview(kind, tag) {
+			let info = get_geoview_tags(kind);
+			let want = uc(trim(tag));
+			return (want !== "" && exists(info.set, want));
+		}
+
+		function action_of(out_id) {
+			if (out_id === "_direct") return "direct";
+			if (out_id === "_blackhole") return "block";
+			if (out_id === "_default" || out_id === "") {
+				if (def_node === "_direct") return "direct";
+				if (def_node === "_blackhole") return "block";
+				return "proxy";
+			}
+			return "proxy";
+		}
+
+		let caveats = [];
+		let caveat_seen = {};
+		function add_caveat(msg) {
+			if (msg && !exists(caveat_seen, msg)) {
+				caveat_seen[msg] = true;
+				push(caveats, msg);
+			}
+		}
+		let skip_dns = (getenv("ND_SKIP_DNS") === "1");
+		let resolved_ip = "";
+		let resolved_is_v4 = false;
+		if (!is_ip && !skip_dns) {
+			let rp = fs.popen(sprintf("resolveip -4 -t 2 %s 2>/dev/null | head -n 1", sq(target)), "r");
+			if (rp) {
+				let cand = trim(rp.read("all") || "");
+				rp.close();
+				if (cand !== "" && ip4_to_int(cand) != null) {
+					resolved_ip = cand;
+					resolved_is_v4 = true;
+				}
+			}
+		}
+		let matched = null;
+		// Preserve UCI order using foreach
+		let rule_list = [];
+		u.foreach("networkdiversion", "shunt_rules", function(s) {
+			push(rule_list, s);
+		});
+
+		for (let i = 0; i < length(rule_list) && !matched; i++) {
+			let r = rule_list[i];
+			let rname = r[".name"];
+			if (!mode_sec || !exists(mode_sec, rname) || !mode_sec[rname] || mode_sec[rname] === "") continue;
+			if (shunt_group !== "" && (!r.group || !exists(allowed_groups, r.group))) continue;
+			let out_id = mode_sec[rname];
+
+			if (r.port || r.network || r.protocol || r.source) {
+				add_caveat("部分规则含 port/network/protocol/source 条件，静态模拟未按这些维度过滤");
+			}
+			if (!is_ip && r.domain_list) {
+				for (let raw in split(r.domain_list, "\n")) {
+					let hc = index(raw, "#");
+					let line = trim(hc >= 0 ? substr(raw, 0, hc) : raw);
+					if (line === "") continue;
+					let lline = lc(line);
+					let hit = false;
+					if (substr(lline, 0, 5) === "full:") {
+						let fd = substr(lline, 5);
+						hit = (fd !== "" && target === fd);
+					} else if (substr(lline, 0, 7) === "domain:") {
+						let d = substr(lline, 7);
+						hit = (d !== "" && (target === d || (length(target) > length(d) && substr(target, -(length(d) + 1)) === "." + d)));
+					} else if (substr(lline, 0, 8) === "keyword:") {
+						let kw = substr(lline, 8);
+						hit = (kw !== "" && index(target, kw) >= 0);
+					} else if (substr(lline, 0, 7) === "regexp:") {
+						let pat = substr(line, 7);
+						try { hit = (pat !== "" && match(target, regexp(pat)) != null); } catch (e) {}
+					} else if (substr(lline, 0, 8) === "geosite:") {
+						let gspec = substr(lline, 8);
+						let atidx = index(gspec, "@");
+						if (atidx >= 0) {
+							add_caveat("geosite 属性后缀（如 @cn）在静态模拟中按基础标签匹配");
+							gspec = substr(gspec, 0, atidx);
+						}
+						hit = match_geoview("geosite", gspec);
+					} else {
+						hit = (lline !== "" && (target === lline || (length(target) > length(lline) && substr(target, -(length(lline) + 1)) === "." + lline)));
+					}
+					if (hit) {
+						matched = { rule: r.remarks || rname, match: line, action: action_of(out_id), outbound: out_id };
+						break;
+					}
+				}
+			}
+
+			let ip_target = is_ip ? target : resolved_ip;
+			let ip_is_v4 = is_ip ? is_ipv4 : resolved_is_v4;
+			let ip_is_v6 = is_ip ? is_ipv6 : false;
+			if (!matched && ip_target !== "" && r.ip_list) {
+				for (let raw in split(r.ip_list, "\n")) {
+					let hc = index(raw, "#");
+					let line = trim(hc >= 0 ? substr(raw, 0, hc) : raw);
+					if (line === "") continue;
+					let lline = lc(line);
+					let hit = false;
+					if (substr(lline, 0, 6) === "geoip:") {
+						let gval = substr(lline, 6);
+						if (is_ip) {
+							hit = match_geoview("geoip", gval);
+						} else if (has_geoview && fs.access(asset_dir + "geoip.dat")) {
+							let gp = fs.popen(sprintf("%s -input %s -type geoip -action lookup -value %s 2>/dev/null",
+								sq(geoview_bin), sq(asset_dir + "geoip.dat"), sq(ip_target)), "r");
+							if (gp) {
+								let graw = uc(trim(gp.read("all") || ""));
+								let grc = gp.close();
+								if (grc === 0 && graw !== "") {
+									for (let gt in split(graw, /[ \t\r\n]+/)) {
+										if (trim(gt) === uc(trim(gval))) { hit = true; break; }
+									}
+								}
+							}
+						}
+					} else if (ip_is_v4 && index(lline, "/") >= 0) {
+						hit = ip4_in_cidr(ip_target, lline);
+					} else if (ip_is_v6 && index(lline, "/") >= 0) {
+						hit = ip6_in_cidr(ip_target, lline);
+					} else {
+						hit = (ip_target === lline);
+					}
+					if (hit) {
+						matched = { rule: r.remarks || rname, match: line, action: action_of(out_id), outbound: out_id };
+						break;
+					}
+				}
+			}
+		}
+
+		if (!matched) {
+			matched = { rule: "默认出站", match: "", action: action_of(def_node), outbound: def_node || "_default" };
+		}
+
+		print(sprintf("%J", {
+			code: 0,
+			target: target,
+			target_type: target_type,
+			mode_id: mode_id,
+			mode_remark: mode_remark,
+			rule: matched.rule,
+			match: matched.match,
+			action: matched.action,
+			outbound: matched.outbound,
+			resolved_ip: resolved_ip,
+			caveats: caveats,
+			geo_tags: get_geoview_tags(is_ip ? "geoip" : "geosite").list
+		}));
+	' 2>/dev/null || true)"
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out"
+	else
+		json_init
+		json_add_int code 1
+		json_add_string error "分流测试执行失败"
+		json_dump
+	fi
+}
+
+case "$1" in
+	list)
+		cmd_list
+		;;
+	call)
+		case "$2" in
+			status)        cmd_status ;;
+			restart)       cmd_restart ;;
+			stop)          cmd_stop ;;
+			get_log)       cmd_get_log ;;
+			clear_log)     cmd_clear_log ;;
+			update_rules)  cmd_update_rules ;;
+			check_app)     cmd_check_app ;;
+			reset_default) cmd_reset_default ;;
+			update_app)    cmd_update_app ;;
+			url_test_node) cmd_url_test_node ;;
+			test_route)    cmd_test_route ;;
+			*)
+				json_init
+				json_add_int code 1
+				json_add_string error "Unknown method: $2"
+				json_dump
+				;;
+		esac
+		;;
+esac

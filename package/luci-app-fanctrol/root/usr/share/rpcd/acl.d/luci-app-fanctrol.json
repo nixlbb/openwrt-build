@@ -1,0 +1,28 @@
+{
+	"luci-app-fanctrol": {
+		"description": "Grant ubus access for luci-app-fanctrol",
+		"read": {
+			"ubus": {
+				"luci.fancontrol": [
+					"get_status",
+					"get_config",
+					"get_curve"
+				]
+			},
+			"uci": [ "fancontrol" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.fancontrol": [
+					"claim_ui",
+					"set_config",
+					"sync_service",
+					"restart",
+					"set_curve",
+					"set_manual_curve"
+				]
+			},
+			"uci": [ "fancontrol" ]
+		}
+	}
+}

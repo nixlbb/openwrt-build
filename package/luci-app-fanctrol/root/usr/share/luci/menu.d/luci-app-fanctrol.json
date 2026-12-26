@@ -1,0 +1,14 @@
+{
+	"admin/system/fancontrol": {
+		"title": "风扇控制",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "fancontrol/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-fanctrol" ],
+			"uci": { "fancontrol": true }
+		}
+	}
+}

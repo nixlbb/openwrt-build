@@ -1,0 +1,26 @@
+{
+	"luci-app-apkinstaller": {
+		"description": "Grant access to upload and install .apk packages via luci.apkinstaller",
+		"read": {
+			"ubus": {
+				"luci.apkinstaller": [
+					"list_files",
+					"get_log"
+				]
+			}
+		},
+		"write": {
+			"cgi-io": [ "upload" ],
+			"file": {
+				"/tmp/apkinstaller/*": [ "write" ]
+			},
+			"ubus": {
+				"luci.apkinstaller": [
+					"install",
+					"clear_log",
+					"delete_file"
+				]
+			}
+		}
+	}
+}

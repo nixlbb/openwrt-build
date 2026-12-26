@@ -1,0 +1,36 @@
+#!/bin/sh
+chmod 755 /usr/bin/AdGuardHome /etc/init.d/AdGuardHome /usr/share/AdGuardHome/*.sh 2>/dev/null || true
+uci -q batch <<-EOF >/dev/null 2>&1
+	delete ucitrack.@AdGuardHome[-1]
+	add ucitrack AdGuardHome
+	set ucitrack.@AdGuardHome[-1].init=AdGuardHome
+	commit ucitrack
+	delete AdGuardHome.AdGuardHome.ucitracktest
+EOF
+
+# ---------------------------------------------------------------------------
+# 升级迁移：/etc/config/AdGuardHome 是 conffile，从旧版升级时
+# apk/opkg 会保留旧文件（并在旁边生成 .apk-new），新版依赖的选项不会自动出现。
+# 这里只补缺失项，不覆盖已有值。
+# ---------------------------------------------------------------------------
+uci -q get AdGuardHome.AdGuardHome.core_version >/dev/null 2>&1 || \
+	uci set AdGuardHome.AdGuardHome.core_version='latest'
+uci -q get AdGuardHome.AdGuardHome.waitonboot >/dev/null 2>&1 || \
+	uci set AdGuardHome.AdGuardHome.waitonboot='1'
+uci -q get AdGuardHome.AdGuardHome.httpport >/dev/null 2>&1 || \
+	uci set AdGuardHome.AdGuardHome.httpport='3000'
+uci -q get AdGuardHome.AdGuardHome.update_url >/dev/null 2>&1 || \
+	uci set AdGuardHome.AdGuardHome.update_url='https://github.com/AdguardTeam/AdGuardHome/releases/download/${Cloud_Version}/AdGuardHome_linux_${Arch}.tar.gz'
+uci -q get AdGuardHome.AdGuardHome.gh_proxy_enabled >/dev/null 2>&1 || \
+	uci set AdGuardHome.AdGuardHome.gh_proxy_enabled='0'
+if ! uci -q get AdGuardHome.AdGuardHome.gh_proxy_list >/dev/null 2>&1; then
+	uci add_list AdGuardHome.AdGuardHome.gh_proxy_list='https://gh-proxy.org'
+	uci add_list AdGuardHome.AdGuardHome.gh_proxy_list='https://v4.gh-proxy.org'
+	uci add_list AdGuardHome.AdGuardHome.gh_proxy_list='https://cdn.gh-proxy.org'
+fi
+
+uci -q commit AdGuardHome
+
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+rm -rf /tmp/luci-modulecache
+exit 0

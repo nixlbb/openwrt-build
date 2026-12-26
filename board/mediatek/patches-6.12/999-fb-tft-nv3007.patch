@@ -1,0 +1,19 @@
+--- a/drivers/staging/fbtft/Kconfig
++++ b/drivers/staging/fbtft/Kconfig
+@@ -197,3 +197,9 @@
+ 	depends on FB_TFT
+ 	help
+ 	  Generic Framebuffer support for uPD161704
++
++config FB_TFT_NV3007
++	tristate "FB driver for the NV3007 LCD Controller"
++	depends on FB_TFT
++	help
++	  Generic Framebuffer support for NV3007
+--- a/drivers/staging/fbtft/Makefile
++++ b/drivers/staging/fbtft/Makefile
+@@ -36,3 +36,4 @@
+ obj-$(CONFIG_FB_TFT_UC1611)      += fb_uc1611.o
+ obj-$(CONFIG_FB_TFT_UC1701)      += fb_uc1701.o
+ obj-$(CONFIG_FB_TFT_UPD161704)   += fb_upd161704.o
++obj-$(CONFIG_FB_TFT_NV3007)      += fb_nv3007.o

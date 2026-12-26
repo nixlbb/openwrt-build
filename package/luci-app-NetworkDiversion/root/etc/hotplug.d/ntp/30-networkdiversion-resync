@@ -1,0 +1,29 @@
+#!/bin/sh
+
+[ "$ACTION" = "step" ] || exit 0
+
+offset=${offset#-}
+offset=${offset%.*}
+case "$offset" in
+	''|*[!0-9]*) exit 0 ;;
+esac
+
+# Skip service restart if the time adjustment is less than 120 seconds.
+[ "$offset" -lt 120 ] && exit 0
+
+. /usr/share/networkdiversion/utils.sh
+
+[ "$(get_cache_var "ENABLED_DEFAULT_ACL")" = "1" ] || [ "$(get_cache_var "ENABLED_ACLS")" = "1" ] || exit 0
+[ -f "${LOCK_PATH}/${CONFIG}_ready.lock" ] || exit 0
+
+mkdir -p "$LOCK_PATH" || exit 1
+
+(
+	command exec 9>"${LOCK_PATH}/${CONFIG}_ntp.lock" || exit 1
+	flock -xn 9 || exit 0
+
+	logger -p notice -t network -s "${CONFIG}: restart after NTP time step (${offset}s)" 9>&-
+	"/etc/init.d/${CONFIG}" restart 9>&-
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

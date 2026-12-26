@@ -1,0 +1,109 @@
+{
+	"luci-app-adguard-home": {
+		"description": "Grant least-privilege file, exec and UCI access for luci-app-adguard-home",
+		"read": {
+			"file": {
+				"/etc/init.d/AdGuardHome": [
+					"exec"
+				],
+				"/usr/share/AdGuardHome/luci-helper.sh": [
+					"exec"
+				],
+				"/usr/share/AdGuardHome/AdGuardHome_template.yaml": [
+					"read"
+				],
+				"/usr/bin/AdGuardHome": [
+					"read"
+				],
+				"/etc/AdGuardHome.yaml": [
+					"read"
+				],
+				"/etc/AdGuardHome/*": [
+					"read",
+					"list"
+				],
+				"/tmp/AdGuardHome.log": [
+					"read"
+				],
+				"/tmp/AdGuardHome_update.log": [
+					"read"
+				],
+				"/tmp/AdGuardHometmpconfig.yaml": [
+					"read"
+				],
+				"/tmp/AdGuardHometmp.log": [
+					"read"
+				],
+				"/tmp/resolv.conf.d/resolv.conf.auto": [
+					"read"
+				],
+				"/tmp/resolv.conf.auto": [
+					"read"
+				],
+				"/var/run/update_core": [
+					"read"
+				],
+				"/var/run/update_core_error": [
+					"read"
+				],
+				"/var/run/AdGredir": [
+					"read"
+				],
+				"/var/run/AdGuardHomesyslog": [
+					"read"
+				],
+				"/tmp/run/update_core": [
+					"read"
+				],
+				"/tmp/run/update_core_error": [
+					"read"
+				],
+				"/tmp/run/AdGredir": [
+					"read"
+				],
+				"/tmp/run/AdGuardHomesyslog": [
+					"read"
+				]
+			},
+			"ubus": {
+				"file": [
+					"read",
+					"list",
+					"stat"
+				],
+				"service": [
+					"list"
+				]
+			},
+			"uci": [
+				"AdGuardHome",
+				"luci"
+			]
+		},
+		"write": {
+			"file": {
+				"/tmp/AdGuardHometmpconfig.yaml": [
+					"write"
+				],
+				"/var/run/AdGuardHomesyslog": [
+					"write"
+				],
+				"/etc/AdGuardHome.yaml": [
+					"write"
+				],
+				"/tmp/run/AdGuardHomesyslog": [
+					"write"
+				]
+			},
+			"ubus": {
+				"file": [
+					"write",
+					"remove"
+				]
+			},
+			"uci": [
+				"AdGuardHome"
+			]
+		}
+	}
+}

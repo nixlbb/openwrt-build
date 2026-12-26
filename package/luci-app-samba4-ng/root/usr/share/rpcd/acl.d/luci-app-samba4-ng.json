@@ -1,0 +1,48 @@
+{
+	"luci-app-samba4-ng": {
+		"description": "授予 luci-app-samba4-ng 管理 Samba4 配置、账号、共享与状态的权限",
+		"read": {
+			"uci": [
+				"samba4"
+			],
+			"ubus": {
+				"luci.samba4_ng": [
+					"get_status",
+					"get_sessions",
+					"get_config_preview",
+					"list_users",
+					"list_mounts",
+					"browse_dir",
+					"detect_env",
+					"backup_config",
+					"get_recycle_info",
+					"check_share",
+					"get_discovery_status",
+					"list_interfaces"
+				]
+			}
+		},
+		"write": {
+			"uci": [
+				"samba4"
+			],
+			"ubus": {
+				"luci.samba4_ng": [
+					"service_action",
+					"kick_session",
+					"add_user",
+					"del_user",
+					"set_password",
+					"toggle_user",
+					"create_dir",
+					"sync_dir_perm",
+					"apply_settings",
+					"restore_config",
+					"reset_defaults",
+					"clean_recycle",
+					"set_discovery"
+				]
+			}
+		}
+	}
+}

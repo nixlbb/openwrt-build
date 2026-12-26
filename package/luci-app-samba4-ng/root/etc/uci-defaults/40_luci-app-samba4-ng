@@ -1,0 +1,28 @@
+#!/bin/sh
+
+if [ ! -f /etc/config/samba4 ]; then
+	touch /etc/config/samba4
+fi
+
+# 确保存在默认的全局 samba 配置段
+if ! uci -q get samba4.@samba[0] >/dev/null 2>&1; then
+	uci add samba4 samba >/dev/null
+	uci set samba4.@samba[0].name='OpenWrt'
+	uci set samba4.@samba[0].workgroup='WORKGROUP'
+	uci set samba4.@samba[0].description='OpenWrt 网络共享'
+	uci set samba4.@samba[0].charset='UTF-8'
+	uci set samba4.@samba[0].macos='0'
+	uci set samba4.@samba[0].allow_legacy_protocols='0'
+	uci set samba4.@samba[0].min_protocol='SMB2'
+	uci set samba4.@samba[0].interface='lan'
+	uci set samba4.@samba[0].disable_netbios='1'
+	uci set samba4.@samba[0].deadtime='15'
+	uci set samba4.@samba[0].max_memory_mb='0'
+	uci set samba4.@samba[0].default_force_user='root'
+	uci commit samba4
+fi
+
+# 清理 LuCI 索引缓存
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/* >/dev/null 2>&1 || true
+
+exit 0

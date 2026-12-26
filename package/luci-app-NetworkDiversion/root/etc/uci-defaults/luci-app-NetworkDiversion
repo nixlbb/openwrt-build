@@ -1,0 +1,35 @@
+#!/bin/sh
+
+if [ -e "/etc/config/ucitrack" ] && ! uci -q get ucitrack.@networkdiversion[0] >/dev/null 2>&1; then
+	uci -q batch <<-EOF
+		add ucitrack networkdiversion
+		set ucitrack.@networkdiversion[-1].init=networkdiversion
+		commit ucitrack
+EOF
+fi
+
+cur_mr="$(uci -q get uhttpd.main.max_requests 2>/dev/null || true)"
+case "$cur_mr" in
+	''|*[!0-9]*) cur_mr=0 ;;
+esac
+if [ "$cur_mr" -lt 50 ] && uci -q get uhttpd.main >/dev/null 2>&1; then
+	uci set uhttpd.main.max_requests=50
+	uci commit uhttpd
+fi
+
+if uci -q get firewall.networkdiversion >/dev/null 2>&1; then
+	uci -q delete firewall.networkdiversion
+	uci commit firewall
+fi
+
+[ ! -s "/etc/config/networkdiversion" ] && cp -f /usr/share/networkdiversion/0_default_config /etc/config/networkdiversion
+
+chmod 755 /usr/bin/xray /usr/bin/geoview /etc/init.d/networkdiversion /usr/libexec/rpcd/luci.networkdiversion /etc/hotplug.d/iface/98-networkdiversion /etc/hotplug.d/ntp/30-networkdiversion-resync /usr/share/networkdiversion/*.sh /usr/share/networkdiversion/*.uc 2>/dev/null
+
+rm -rf /tmp/etc/networkdiversion_tmp
+
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+rm -rf /tmp/luci-modulecache
+/etc/init.d/rpcd reload >/dev/null 2>&1 || killall -HUP rpcd 2>/dev/null
+
+exit 0

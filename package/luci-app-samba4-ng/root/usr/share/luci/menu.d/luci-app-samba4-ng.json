@@ -1,0 +1,57 @@
+{
+	"admin/services/samba4": {
+		"title": "网络共享 (Samba4)",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-samba4-ng"
+			],
+			"uci": {
+				"samba4": true
+			}
+		}
+	},
+	"admin/services/samba4/status": {
+		"title": "状态与排错",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "samba4_ng/status"
+		}
+	},
+	"admin/services/samba4/users": {
+		"title": "账号与用户组",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "samba4_ng/users"
+		}
+	},
+	"admin/services/samba4/shares": {
+		"title": "共享与权限",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "samba4_ng/shares"
+		}
+	},
+	"admin/services/samba4/settings": {
+		"title": "高级设置",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "samba4_ng/settings"
+		}
+	},
+	"admin/services/samba4/config": {
+		"title": "配置预览",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "samba4_ng/config"
+		}
+	}
+}

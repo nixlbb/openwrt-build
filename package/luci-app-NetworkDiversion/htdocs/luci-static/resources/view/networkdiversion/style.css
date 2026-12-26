@@ -1,0 +1,461 @@
+/* NetworkDiversion - Unified OpenWrt 25.12 LuCI Layout Styles */
+
+.nd-page {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.nd-hero {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 16px;
+	border-radius: 12px;
+	border: 1px solid rgba(148, 163, 184, 0.22);
+	background: rgba(15, 23, 42, 0.04);
+}
+
+.nd-hero > div:first-child {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.nd-hero-title {
+	margin: 0;
+	font-size: 1.15rem;
+	font-weight: 600;
+	line-height: 1.25;
+}
+
+.nd-hero-sub {
+	margin-top: 0;
+	font-size: 0.82rem;
+	opacity: 0.68;
+	line-height: 1.25;
+}
+
+.nd-hero-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.nd-kpi-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+}
+
+
+.nd-kpi-card {
+	padding: 14px 16px;
+	border-radius: 10px;
+	border: 1px solid rgba(148, 163, 184, 0.22);
+	background: rgba(15, 23, 42, 0.03);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.nd-kpi-label {
+	font-size: 0.8rem;
+	opacity: 0.68;
+}
+
+.nd-kpi-value {
+	font-size: 1.05rem;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.nd-dot-live {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	flex-shrink: 0;
+	display: inline-block;
+}
+
+.nd-dot-live.is-on {
+	background: #22c55e;
+	box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+}
+
+.nd-dot-live.is-off {
+	background: #ef4444;
+	box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+}
+
+/* Connectivity Monitor Card */
+.nd-probe-panel {
+	border-radius: 12px;
+	border: 1px solid rgba(148, 163, 184, 0.22);
+	background: rgba(15, 23, 42, 0.04);
+	padding: 16px 20px;
+}
+
+.nd-probe-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	margin-bottom: 14px;
+}
+
+.nd-probe-title {
+	margin: 0;
+	font-size: 1rem;
+	font-weight: 600;
+}
+
+.nd-probe-controls {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	font-size: 0.85rem;
+}
+
+
+.nd-probe-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 24px 20px;
+	padding: 4px 2px;
+}
+
+.nd-probe-card {
+	padding: 0;
+	border: none;
+	background: transparent;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+}
+
+.nd-probe-top {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.nd-probe-icon {
+	width: 20px;
+	height: 20px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nd-probe-name {
+	font-size: 0.94rem;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.nd-badge {
+	margin-left: 6px;
+	font-size: 0.72rem;
+	line-height: 1;
+	padding: 3px 10px;
+	border-radius: 999px;
+	border: 1px solid;
+	flex-shrink: 0;
+	font-weight: 500;
+}
+
+.nd-badge.cn {
+	color: #60a5fa;
+	border-color: rgba(96, 165, 250, 0.6);
+	background: rgba(59, 130, 246, 0.08);
+}
+
+.nd-badge.intl {
+	color: #34d399;
+	border-color: rgba(52, 211, 153, 0.6);
+	background: rgba(16, 185, 129, 0.08);
+}
+
+.nd-probe-bottom {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 18px;
+}
+
+.nd-latency {
+	font-size: 0.88rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	min-width: 44px;
+	flex-shrink: 0;
+}
+
+.nd-spark {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: nowrap;
+	overflow: hidden;
+}
+
+.nd-spark-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex-shrink: 0;
+	background: rgba(148, 163, 184, 0.25);
+}
+
+/* Unified layout polish for CBI forms across all pages */
+.nd-view .cbi-map {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	align-items: baseline !important;
+	column-gap: 12px;
+	row-gap: 6px;
+}
+
+.nd-view .cbi-map > h2 {
+	display: inline-block !important;
+	width: auto !important;
+	max-width: none !important;
+	flex: 0 0 auto !important;
+	margin: 0 0 4px 0 !important;
+	padding: 0 !important;
+	border: none !important;
+	border-bottom: none !important;
+	box-shadow: none !important;
+	font-size: 1.15rem !important;
+	line-height: 1.3 !important;
+	vertical-align: baseline !important;
+}
+
+.nd-view .cbi-map > .cbi-map-descr {
+	display: inline-block !important;
+	width: auto !important;
+	max-width: none !important;
+	flex: 1 1 auto !important;
+	margin: 0 0 4px 0 !important;
+	padding: 0 !important;
+	border: none !important;
+	border-bottom: none !important;
+	box-shadow: none !important;
+	opacity: 0.72;
+	font-size: 0.84rem !important;
+	line-height: 1.3 !important;
+	vertical-align: baseline !important;
+}
+
+.nd-view .cbi-map > *:not(h2):not(.cbi-map-descr) {
+	flex: 0 0 100% !important;
+	width: 100% !important;
+	min-width: 0;
+}
+
+.nd-view .cbi-section {
+	border-radius: 12px;
+	border: 1px solid rgba(148, 163, 184, 0.2);
+	padding: 16px 18px;
+	margin-bottom: 16px;
+}
+
+.nd-view .cbi-section > h3 {
+	margin-top: 0;
+	margin-bottom: 12px;
+	padding-bottom: 8px;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+	font-size: 1rem;
+	font-weight: 600;
+}
+
+.nd-view .cbi-tabmenu {
+	margin-bottom: 14px;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+	gap: 6px;
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.nd-view .cbi-value {
+	padding: 8px 0;
+}
+
+.nd-view .table {
+	border-collapse: collapse;
+}
+
+.nd-view .table .tr.table-titles .th {
+	font-size: 0.82rem;
+	opacity: 0.72;
+	font-weight: 600;
+	padding: 8px 10px;
+}
+
+.nd-view .table .tr .td {
+	padding: 9px 10px;
+	vertical-align: middle;
+}
+
+@media (max-width: 1100px) {
+	.nd-kpi-grid,
+	.nd-probe-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 600px) {
+	.nd-kpi-grid,
+	.nd-probe-grid {
+		grid-template-columns: 1fr;
+	}
+	.nd-hero,
+	.nd-probe-panel,
+	.nd-view .cbi-section {
+		padding: 14px;
+	}
+}
+
+/* Collapsible Usage Help Card */
+.nd-help {
+	margin: 0 0 14px 0;
+	border-radius: 10px;
+	border: 1px solid rgba(96, 165, 250, 0.28);
+	background: rgba(59, 130, 246, 0.06);
+	padding: 0;
+	overflow: hidden;
+}
+
+.nd-help > summary {
+	cursor: pointer;
+	padding: 10px 14px;
+	font-size: 0.9rem;
+	font-weight: 600;
+	list-style: none;
+	user-select: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.nd-help > summary::-webkit-details-marker {
+	display: none;
+}
+
+.nd-help > summary::before {
+	content: '▸';
+	font-size: 0.85rem;
+	opacity: 0.8;
+	transition: transform 0.15s ease;
+}
+
+.nd-help[open] > summary::before {
+	transform: rotate(90deg);
+}
+
+.nd-help-body {
+	padding: 0 16px 12px 26px;
+	font-size: 0.85rem;
+	line-height: 1.65;
+	opacity: 0.88;
+}
+
+.nd-help-body ul {
+	margin: 4px 0 0 0;
+	padding-left: 18px;
+}
+
+.nd-help-body li {
+	margin: 3px 0;
+}
+
+.nd-latency-btn {
+	min-width: 68px;
+	padding: 3px 10px;
+	font-size: 0.82rem;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+	.nd-view .cbi-section {
+		overflow-x: auto;
+	}
+}
+
+.nd-btn-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.nd-ver-status {
+	display: inline-block;
+	margin-left: 10px;
+	font-size: 0.85rem;
+	font-weight: 500;
+}
+
+.nd-import-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+	flex-wrap: wrap;
+}
+
+/* Lightweight Section Switcher Tabs */
+.nd-subtabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0 0 14px 0;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+	padding-bottom: 8px;
+}
+
+.nd-subtab {
+	appearance: none;
+	border: 1px solid rgba(148, 163, 184, 0.28);
+	background: transparent;
+	color: inherit;
+	border-radius: 8px;
+	padding: 6px 14px;
+	font-size: 0.88rem;
+	font-weight: 500;
+	cursor: pointer;
+	opacity: 0.78;
+	transition: all 0.15s ease;
+}
+
+.nd-subtab:hover {
+	opacity: 1;
+	background: rgba(148, 163, 184, 0.12);
+}
+
+.nd-subtab.is-active {
+	opacity: 1;
+	font-weight: 600;
+	color: #2563eb;
+	border-color: rgba(37, 99, 235, 0.45);
+	background: rgba(59, 130, 246, 0.1);
+}

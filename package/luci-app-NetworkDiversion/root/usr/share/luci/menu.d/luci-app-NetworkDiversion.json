@@ -1,0 +1,97 @@
+{
+  "admin/services/networkdiversion": {
+    "title": "NetworkDiversion",
+    "order": 1,
+    "action": {
+      "type": "firstchild"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-NetworkDiversion"
+      ],
+      "uci": {
+        "networkdiversion": true
+      }
+    }
+  },
+  "admin/services/networkdiversion/status": {
+    "title": "状态",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/status"
+    }
+  },
+  "admin/services/networkdiversion/settings": {
+    "title": "基本设置",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/settings"
+    }
+  },
+  "admin/services/networkdiversion/forwarding": {
+    "title": "转发设置",
+    "order": 25,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/forwarding"
+    }
+  },
+  "admin/services/networkdiversion/dns": {
+    "title": "DNS",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/dns"
+    }
+  },
+  "admin/services/networkdiversion/nodes": {
+    "title": "节点管理",
+    "order": 35,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/nodes"
+    }
+  },
+  "admin/services/networkdiversion/shunt": {
+    "title": "分流模式",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/shunt"
+    }
+  },
+  "admin/services/networkdiversion/rules": {
+    "title": "分流规则",
+    "order": 50,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/rules"
+    }
+  },
+  "admin/services/networkdiversion/access": {
+    "title": "访问控制和Socks5",
+    "order": 55,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/access"
+    }
+  },
+  "admin/services/networkdiversion/update": {
+    "title": "更新",
+    "order": 70,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/update"
+    }
+  },
+  "admin/services/networkdiversion/log": {
+    "title": "日志",
+    "order": 80,
+    "action": {
+      "type": "view",
+      "path": "networkdiversion/log"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "luci-app-NetworkDiversion": {
+    "description": "Grant UCI and ubus access for luci-app-NetworkDiversion",
+    "read": {
+      "uci": [
+        "networkdiversion"
+      ],
+      "ubus": {
+        "luci.networkdiversion": [
+          "status",
+          "get_log",
+          "check_app",
+          "url_test_node",
+          "test_route"
+        ]
+      }
+    },
+    "write": {
+      "uci": [
+        "networkdiversion"
+      ],
+      "ubus": {
+        "luci.networkdiversion": [
+          "restart",
+          "stop",
+          "clear_log",
+          "update_rules",
+          "update_app",
+          "reset_default"
+        ]
+      }
+    }
+  }
+}

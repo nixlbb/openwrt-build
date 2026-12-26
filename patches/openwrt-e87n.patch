@@ -1,0 +1,401 @@
+diff --git a/package/kernel/linux/modules/video.mk b/package/kernel/linux/modules/video.mk
+index 6e1247587..fdcf823dd 100644
+--- a/package/kernel/linux/modules/video.mk
++++ b/package/kernel/linux/modules/video.mk
+@@ -38,6 +38,20 @@ $(eval $(call KernelPackage,media-controller))
+ # Video Display
+ #
+ 
++# fb.ko and backlight.ko reverse their module dependency between the two
++# supported kernel series. Emit only the dependency for the selected kernel;
++# expressing both as conditional Kconfig selects creates a recursive select.
++BACKLIGHT_DEPENDS:=@DISPLAY_SUPPORT
++FB_DEPENDS:=@DISPLAY_SUPPORT
++
++ifeq ($(KERNEL_PATCHVER),6.12)
++  BACKLIGHT_DEPENDS += +kmod-fb
++endif
++
++ifeq ($(KERNEL_PATCHVER),6.18)
++  FB_DEPENDS += +kmod-backlight
++endif
++
+ define KernelPackage/acpi-video
+   SUBMENU:=$(VIDEO_MENU)
+   TITLE:=ACPI Extensions For Display Adapters
+@@ -63,7 +77,7 @@ $(eval $(call KernelPackage,acpi-video))
+ define KernelPackage/backlight
+ 	SUBMENU:=$(VIDEO_MENU)
+ 	TITLE:=Backlight support
+-	DEPENDS:=@DISPLAY_SUPPORT +kmod-fb
++	DEPENDS:=$(BACKLIGHT_DEPENDS)
+ 	HIDDEN:=1
+ 	KCONFIG:=CONFIG_BACKLIGHT_CLASS_DEVICE \
+ 		CONFIG_BACKLIGHT_LCD_SUPPORT=y \
+@@ -102,7 +116,7 @@ $(eval $(call KernelPackage,backlight-pwm))
+ define KernelPackage/fb
+   SUBMENU:=$(VIDEO_MENU)
+   TITLE:=Framebuffer and framebuffer console support
+-  DEPENDS:=@DISPLAY_SUPPORT
++  DEPENDS:=$(FB_DEPENDS)
+   KCONFIG:= \
+ 	CONFIG_FB \
+ 	CONFIG_FB_DEVICE=y \
+@@ -280,6 +294,22 @@ endef
+ $(eval $(call KernelPackage,fb-tft-ili9486))
+ 
+ 
++define KernelPackage/fb-tft-nv3007
++  SUBMENU:=$(VIDEO_MENU)
++  TITLE:=FB driver for the NV3007 LCD Controller
++  DEPENDS:=+kmod-fb-tft
++  KCONFIG:=CONFIG_FB_TFT_NV3007
++  FILES:=$(LINUX_DIR)/drivers/staging/fbtft/fb_nv3007.ko
++  AUTOLOAD:=$(call AutoLoad,09,fb_nv3007)
++endef
++
++define KernelPackage/fb-tft-nv3007/description
++  FB driver for the NV3007 LCD Controller
++endef
++
++$(eval $(call KernelPackage,fb-tft-nv3007))
++
++
+ define KernelPackage/drm
+   SUBMENU:=$(VIDEO_MENU)
+   TITLE:=Direct Rendering Manager (DRM) support
+diff --git a/target/linux/mediatek/filogic/base-files/etc/board.d/01_leds b/target/linux/mediatek/filogic/base-files/etc/board.d/01_leds
+index f5c63dab1..77e4e3f4d 100644
+--- a/target/linux/mediatek/filogic/base-files/etc/board.d/01_leds
++++ b/target/linux/mediatek/filogic/base-files/etc/board.d/01_leds
+@@ -116,6 +116,10 @@ glinet,gl-xe3000)
+ 	ucidef_set_led_netdev "wlan2g" "WLAN2G" "green:wifi2g" "phy0-ap0"
+ 	ucidef_set_led_netdev "wlan5g" "WLAN5G" "green:wifi5g" "phy1-ap0"
+ 	;;
++edgepi,e87n)
++	ucidef_set_led_netdev "lan" "LAN" "mid" "eth0" "link tx rx" "60"
++	ucidef_set_led_netdev "wan" "WAN" "left" "eth1" "link tx rx" "60"
++	;;
+ hiveton,h5000m)
+ 	ucidef_set_led_netdev "wlan2g" "wlan-2ghz" "amber:wlan-2ghz" "phy0.0-ap0" "link tx rx"
+ 	ucidef_set_led_netdev "wlan5g" "wlan-5ghz" "blue:wlan-5ghz" "phy0.1-ap0" "link tx rx"
+diff --git a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network b/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+index b60e3062d..b7b2d808d 100644
+--- a/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
++++ b/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+@@ -139,6 +139,7 @@ mediatek_setup_interfaces()
+ 	airpi,ap3000m|\
+ 	bananapi,bpi-r3-mini|\
+ 	edgecore,eap111|\
++	edgepi,e87n|\
+ 	hiveton,h5000m|\
+ 	huasifei,wh3000|\
+ 	huasifei,wh3000-pro-emmc|\
+@@ -275,6 +276,7 @@ mediatek_setup_macs()
+ 		lan_mac=$(macaddr_add "$wan_mac" 1)
+ 		label_mac=$wan_mac
+ 		;;
++	edgepi,e87n|\
+ 	hiveton,h5000m)
+ 		lan_mac=$(macaddr_generate_from_mmc_cid mmcblk0)
+ 		wan_mac=$(macaddr_add "$lan_mac" 1)
+diff --git a/target/linux/mediatek/filogic/base-files/etc/uci-defaults/98-e87n-emmc-gpt-repair b/target/linux/mediatek/filogic/base-files/etc/uci-defaults/98-e87n-emmc-gpt-repair
+new file mode 100755
+index 000000000..0f3eb8698
+--- /dev/null
++++ b/target/linux/mediatek/filogic/base-files/etc/uci-defaults/98-e87n-emmc-gpt-repair
+@@ -0,0 +1,165 @@
++#!/bin/sh
++
++. /lib/functions.sh
++
++case "$(board_name)" in
++	edgepi,e87n) ;;
++	*) exit 0 ;;
++esac
++
++# Check only the eMMC used by the E87N board.  No partition number, disk
++# capacity or fixed final LBA is assumed, because E87N and M87K layouts differ.
++disk=/dev/mmcblk0
++sgdisk=/usr/bin/sgdisk
++verify_log=/tmp/emmc-gpt-verify.log
++repair_log=/tmp/emmc-gpt-repair.log
++layout_log=/tmp/emmc-gpt-layout.log
++
++log_gpt() {
++	logger -t emmc-gpt "$*"
++}
++
++remove_tool() {
++	rm -f "$verify_log" "$repair_log" "$layout_log" "$sgdisk"
++}
++
++schedule_reboot() {
++	log_gpt "rootfs 分区扩容完成，将在 3 秒后重启以重新读取分区表"
++	sync
++	(sleep 3; reboot) >/dev/null 2>&1 &
++}
++
++grow_rootfs_partition() {
++	local node part first last last_usable type_guid unique_guid name max_last
++
++	# Resolve the rootfs partition by its GPT PARTNAME instead of assuming a
++	# partition number.  No partition number or fixed final LBA is assumed.
++	for node in /sys/class/block/mmcblk0/mmcblk0p*; do
++		[ -r "$node/uevent" ] || continue
++		grep -qx 'PARTNAME=rootfs' "$node/uevent" || continue
++		part="$(cat "$node/partition" 2>/dev/null)"
++		break
++	done
++	case "$part" in ''|*[!0-9]*)
++		log_gpt "跳过扩容：无法唯一确定 eMMC rootfs 分区"
++		return 0
++	;; esac
++
++	LC_ALL=C "$sgdisk" -p "$disk" >"$layout_log" 2>&1 || {
++		log_gpt "跳过扩容：无法读取 eMMC GPT 布局"
++		return 0
++	}
++	last_usable="$(sed -n 's/.*last usable sector is \([0-9][0-9]*\).*/\1/p' "$layout_log" | head -n1)"
++	max_last="$(awk '$1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { if ($3 > max) max=$3 } END { print max+0 }' "$layout_log")"
++	LC_ALL=C "$sgdisk" -i "$part" "$disk" >"$layout_log.info" 2>&1 || {
++		log_gpt "跳过扩容：无法读取 rootfs 分区属性"
++		rm -f "$layout_log.info"
++		return 0
++	}
++	first="$(sed -n 's/^First sector: \([0-9][0-9]*\).*/\1/p' "$layout_log.info")"
++	last="$(sed -n 's/^Last sector: \([0-9][0-9]*\).*/\1/p' "$layout_log.info")"
++	type_guid="$(sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p' "$layout_log.info")"
++	unique_guid="$(sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p' "$layout_log.info")"
++	name="$(sed -n "s/^Partition name: '\(.*\)'$/\1/p" "$layout_log.info")"
++	rm -f "$layout_log.info"
++
++	case "$first:$last:$last_usable:$max_last" in
++		*[!0-9:]*|::*|*::*)
++			log_gpt "跳过扩容：rootfs 分区边界信息不完整"
++			return 0
++		;;
++	esac
++	[ -n "$type_guid" ] && [ -n "$unique_guid" ] && [ -n "$name" ] || {
++		log_gpt "跳过扩容：rootfs 分区身份信息不完整"
++		return 0
++	}
++	[ "$last" -eq "$max_last" ] || {
++		log_gpt "跳过扩容：rootfs 不是 eMMC 最后一个分区"
++		return 0
++	}
++	[ "$last" -lt "$last_usable" ] || {
++		log_gpt "通过：rootfs 分区已使用全部可用 eMMC 空间"
++		return 0
++	}
++	# Ignore sub-MiB alignment slack; it is not useful filesystem capacity.
++	[ $((last_usable - last)) -gt 2048 ] || {
++		log_gpt "通过：rootfs 尾部仅剩对齐保留空间"
++		return 0
++	}
++
++	log_gpt "检测到 rootfs 尾部可用空间，正在保持分区身份并扩展到 eMMC 末尾"
++	if LC_ALL=C "$sgdisk" \
++		-d "$part" \
++		-n "$part:$first:$last_usable" \
++		-t "$part:$type_guid" \
++		-u "$part:$unique_guid" \
++		-c "$part:$name" "$disk" >"$repair_log" 2>&1 &&
++		LC_ALL=C "$sgdisk" -v "$disk" >"$verify_log" 2>&1 &&
++		grep -q 'No problems found' "$verify_log"; then
++		log_gpt "rootfs 分区已从扇区 $last 扩展到 $last_usable，起始扇区 $first 未改变"
++		return 10
++	fi
++
++	log_gpt "rootfs 分区扩容失败；未安排重启，请检查 $repair_log"
++	return 0
++}
++
++if [ ! -b "$disk" ] || [ ! -x "$sgdisk" ]; then
++	log_gpt "跳过：eMMC 或 sgdisk 不可用"
++	remove_tool
++	exit 0
++fi
++
++"$sgdisk" -v "$disk" >"$verify_log" 2>&1 || true
++if grep -q 'No problems found' "$verify_log"; then
++	log_gpt "通过：GPT 结构一致"
++else
++	log_gpt "检测到 GPT 问题，正在修复备份 GPT 元数据"
++	if "$sgdisk" -e "$disk" >"$repair_log" 2>&1; then
++		"$sgdisk" -v "$disk" >"$verify_log" 2>&1 || true
++		if grep -q 'No problems found' "$verify_log"; then
++			log_gpt "修复完成并通过校验"
++		elif grep -q "main GPT header's current LBA pointer" "$verify_log"; then
++			# Rebuild only the final backup entry array and header from the valid
++			# primary GPT when -e cannot correct this exact reciprocal pointer fault.
++			sectors="$(cat /sys/class/block/mmcblk0/size 2>/dev/null)"
++			case "$sectors" in ''|*[!0-9]*|0|1) sectors=0;; esac
++			if [ "$sectors" -gt 67 ]; then
++				backup_start=$((sectors - 33))
++				dd if="$disk" of=/tmp/emmc-gpt-backup.before bs=512 \
++					skip="$backup_start" count=33 2>/dev/null
++				dd if=/dev/zero of="$disk" bs=512 seek="$backup_start" \
++					count=33 conv=notrunc 2>/dev/null
++				sync
++				"$sgdisk" -e "$disk" >>"$repair_log" 2>&1 || true
++				"$sgdisk" -v "$disk" >"$verify_log" 2>&1 || true
++				if grep -q 'No problems found' "$verify_log"; then
++					log_gpt "备份 GPT 已重建并通过校验"
++					rm -f /tmp/emmc-gpt-backup.before
++				else
++					log_gpt "备份 GPT 重建后校验失败"
++				fi
++			else
++				log_gpt "停止修复：eMMC 扇区数量无效"
++			fi
++		else
++			log_gpt "修复命令已完成，但复核未通过"
++		fi
++	else
++		log_gpt "GPT 修复命令执行失败"
++	fi
++fi
++
++# Expansion is allowed only after GPT integrity has been verified.
++if grep -q 'No problems found' "$verify_log"; then
++	grow_rootfs_partition
++	if [ "$?" -eq 10 ]; then
++		remove_tool
++		schedule_reboot
++		exit 0
++	fi
++fi
++
++# This image intentionally provides sgdisk only for the one-shot check.
++remove_tool
++exit 0
+diff --git a/target/linux/mediatek/filogic/base-files/etc/uci-defaults/99-e87n-defaults b/target/linux/mediatek/filogic/base-files/etc/uci-defaults/99-e87n-defaults
+new file mode 100755
+index 000000000..48b02f272
+--- /dev/null
++++ b/target/linux/mediatek/filogic/base-files/etc/uci-defaults/99-e87n-defaults
+@@ -0,0 +1,63 @@
++#!/bin/sh
++
++. /lib/functions.sh
++
++case "$(board_name)" in
++	edgepi,e87n)
++		# Preserve user configuration on sysupgrade with "keep settings".
++		if [ "$(uci -q get system.@system[0].e87n_defaults_applied)" = "1" ]; then
++			exit 0
++		fi
++
++		uci -q set system.@system[0].e87n_defaults_applied='1'
++		uci -q set system.@system[0].hostname='Home'
++		uci -q set system.@system[0].zonename='Asia/Shanghai'
++		uci -q set system.@system[0].timezone='CST-8'
++		uci -q delete system.ntp.server
++		uci -q add_list system.ntp.server='ntp.ntsc.ac.cn'
++		uci -q add_list system.ntp.server='cn.pool.ntp.org'
++		uci -q commit system
++
++		# Keep the legacy LuCI representation: address and netmask are separate.
++		# netifd derives the same /24 at runtime without displaying it in ipaddr.
++		uci -q set network.lan.ipaddr='172.16.0.1'
++		uci -q set network.lan.netmask='255.255.255.0'
++		uci -q delete network.lan.dns
++		uci -q add_list network.lan.dns='172.16.0.1'
++		uci -q set 'network.lan.ip6assign=0'
++		uci -q set 'network.lan.delegate=0'
++		uci -q commit network
++
++		# Allocate the 172.16.0.50-249 pool from the lowest free address.
++		uci -q set 'dhcp.@dnsmasq[0].sequential_ip=1'
++		uci -q set 'dhcp.lan.ignore=0'
++		uci -q set 'dhcp.lan.dhcpv4=server'
++		uci -q set 'dhcp.lan.start=50'
++		uci -q set 'dhcp.lan.limit=200'
++		# 禁止 WAN 口主动发起/接受 IPv6（包括 5G/DHCPv6/PPPoE 协商）
++		uci -q set 'network.wan.ipv6=0'
++		uci -q delete network.wan6
++		uci -q commit network
++		# 彻底关闭内网 IPv6 服务（不再广播 RA，也不分配 IPv6 地址）
++		uci -q set 'dhcp.lan.ra=disabled'
++		uci -q set 'dhcp.lan.dhcpv6=disabled'
++		uci -q set 'dhcp.lan.ndp=disabled'
++		# Keep DNSPod and 114DNS as the router fallback in WAN, 5G and LAN-only modes.
++		uci -q set 'dhcp.@dnsmasq[0].noresolv=1'
++		uci -q delete dhcp.@dnsmasq[0].server
++		uci -q add_list dhcp.@dnsmasq[0].server='119.29.29.29'
++		uci -q add_list dhcp.@dnsmasq[0].server='114.114.114.114'
++		uci -q set 'dhcp.@dnsmasq[0].filter_aaaa=1'
++		uci -q commit dhcp
++
++		# LuCI 通过 zh_cn UCI 键提供简体中文支持。
++		uci -q set 'luci.main.lang=zh_cn'
++		uci -q commit luci
++
++		uci -q set firewall.@defaults[0].flow_offloading='1'
++		uci -q set firewall.@defaults[0].flow_offloading_hw='1'
++		uci -q commit firewall
++		;;
++esac
++
++exit 0
+diff --git a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+index f7cbd40a6..94f2affa9 100644
+--- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+@@ -179,6 +179,7 @@ platform_do_upgrade() {
+ 	glinet,gl-mt6000|\
+ 	glinet,gl-x3000|\
+ 	glinet,gl-xe3000|\
++	edgepi,e87n|\
+ 	hiveton,h5000m|\
+ 	huasifei,wh3000|\
+ 	huasifei,wh3000-pro-emmc|\
+@@ -407,6 +408,7 @@ platform_check_image() {
+ 		;;
+ 	creatlentem,clt-r30b1|\
+ 	creatlentem,clt-r30b1-112m|\
++	edgepi,e87n|\
+ 	hiveton,h5000m|\
+ 	nradio,c8-668gl)
+ 		# tar magic `ustar`
+@@ -453,6 +455,7 @@ platform_copy_config() {
+ 	glinet,gl-mt6000|\
+ 	glinet,gl-x3000|\
+ 	glinet,gl-xe3000|\
++	edgepi,e87n|\
+ 	globitel,bt-r320|\
+ 	hiveton,h5000m|\
+ 	huasifei,wh3000|\
+diff --git a/target/linux/mediatek/image/filogic.mk b/target/linux/mediatek/image/filogic.mk
+index 169603669..8c6a9197c 100644
+--- a/target/linux/mediatek/image/filogic.mk
++++ b/target/linux/mediatek/image/filogic.mk
+@@ -1638,6 +1638,27 @@ define Device/edgecore_eap111
+ endef
+ TARGET_DEVICES += edgecore_eap111
+ 
++define Device/edgepi_e87n
++  DEVICE_VENDOR := EdgePi
++  DEVICE_MODEL := E87N
++  DEVICE_DTS := mt7987a-edgepi-e87n
++  DEVICE_DTS_DIR := ../dts
++  DEVICE_PACKAGES := -wpad-basic-mbedtls -uboot-envtools -luci-app-mounts \
++	blkid block-mount btop e2fsprogs f2fsck lsblk mkf2fs mhz nvme-cli pciutils usbutils \
++	kmod-backlight-pwm kmod-fb-tft-nv3007 kmod-hwmon-pwmfan \
++	kmod-fs-exfat kmod-fs-ext4 kmod-fs-ntfs3 kmod-fs-vfat \
++	kmod-nft-offload kmod-nvme kmod-usb3 mt7987-2p5g-phy-firmware \
++	luci-app-display luci-app-fanctrol \
++	luci-app-firewall luci-app-package-manager \
++	luci-base luci-mod-admin-full luci-proto-ipv6 luci-proto-ppp \
++	luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn \
++	luci-theme-footstrap \
++	rpcd-mod-rrdns samba4-server uhttpd uhttpd-mod-ubus
++  KERNEL_LOADADDR := 0x40080000
++  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
++endef
++TARGET_DEVICES += edgepi_e87n
++
+ define Device/elecom_wrc-x3000gs3
+   DEVICE_VENDOR := ELECOM
+   DEVICE_MODEL := WRC-X3000GS3

@@ -1,0 +1,13 @@
+{
+	"admin/system/apkinstaller": {
+		"title": "软件包安装",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "apkinstaller/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-apkinstaller" ]
+		}
+	}
+}

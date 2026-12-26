@@ -1,0 +1,114 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=15
+
+. "${IPKG_INSTROOT}/usr/share/networkdiversion/utils.sh"
+APP_FILE=${APP_PATH}/app.sh
+LOCK_FILE=${LOCK_PATH}/${CONFIG}.lock
+
+set_lock() {
+	mkdir -p "$LOCK_PATH" || return 1
+	command exec 9>"$LOCK_FILE" || return 1
+	flock -xn 9
+}
+
+set_lock_wait() {
+	mkdir -p "$LOCK_PATH" || return 1
+	command exec 9>"$LOCK_FILE" || return 1
+	flock -x 9
+}
+
+unset_lock() {
+	flock -u 9
+	exec 9>&-
+}
+
+boot_func() {
+	rm -f ${LOCK_PATH}/${CONFIG}_ready.lock
+	local delay=$(uci -q get ${CONFIG}.@global_delay[0].start_delay || echo 3)
+	case "$delay" in ''|*[!0-9]*) delay=0 ;; esac
+	[ "$delay" -gt 300 ] && delay=300
+	if [ "$delay" -gt 0 ]; then
+		log_i18n 0 "Start after a delay of %s seconds!" "${delay}"
+		sleep $delay
+	fi
+	if [ "$(uci -q get ${CONFIG}.@global[0].enabled || echo 0)" != "1" ] && \
+	   [ "$(uci -q get ${CONFIG}.@global[0].acl_enable || echo 0)" != "1" ] && \
+	   [ "$(uci -q get ${CONFIG}.@global[0].socks_enabled || echo 0)" != "1" ]; then
+		return 0
+	fi
+	restart boot || return 1
+	touch ${LOCK_PATH}/${CONFIG}_ready.lock
+}
+
+boot() {
+	boot_func </dev/null >/dev/null 2>&1 &
+}
+
+start() {
+	local action=${2:-$1}
+	[ "$action" = "start" ] && action=
+	set_lock || { log_i18n 0 "The script is already running, do not run it again. Exit."; return 0; }
+	"$APP_FILE" start "$action" 9>&-
+	local status=$?
+	unset_lock
+	return "$status"
+}
+
+stop() {
+	local action=${2:-$1}
+	[ "$action" = "stop" ] && action=
+	set_lock_wait || { log_i18n 0 "Unable to acquire the stop lock. Exiting."; return 1; }
+	"$APP_FILE" stop "$action" 9>&-
+	local status=$?
+	unset_lock
+	return "$status"
+}
+
+restart() {
+	local action=${2:-$1}
+	[ "$action" = "restart" ] && action=
+	set_lock || {
+		log_i18n 0 "The script is already running, do not run it again. Exit."
+		[ "$action" = "boot" ] && return 1
+		return 0
+	}
+	if [ "$ND_FROM_RULE_UPDATE" != "1" ]; then
+		local update_status=1
+		local rule_lockdir="${LOCK_PATH}/${CONFIG}_rule.lockdir"
+		local i=0
+		while [ "$i" -lt 60 ]; do
+			if [ ! -d "$rule_lockdir" ]; then
+				update_status=0
+				break
+			fi
+			if ! busybox pgrep -af "rule_update\.uc" 2>/dev/null | awk '!/pgrep/ && !/awk/ {found=1} END {exit !found}'; then
+				log_i18n 0 "Detected stale rule update lockdir, removing it."
+				rm -rf "$rule_lockdir" 2>/dev/null || true
+				update_status=0
+				break
+			fi
+			i=$((i + 1))
+			sleep 2
+		done
+		if [ "$update_status" -ne 0 ]; then
+			log_i18n 0 "Failed or timed out waiting for subscription/rule updates. Restart cancelled."
+			unset_lock
+			return 1
+		fi
+	fi
+	if ! "$APP_FILE" stop "$action" 9>&-; then
+		log_i18n 0 "Stop step returned non-zero during restart, continuing start."
+	fi
+	"$APP_FILE" start "$action" 9>&-
+	local status=$?
+	unset_lock
+	return "$status"
+}
+
+reload() {
+	echo "提示：此服务不支持热重载配置，正在执行完整重启..."
+	restart
+	return $?
+}

@@ -1,0 +1,14 @@
+{
+"luci-status-ppe": {
+"description": "Allow reading MediaTek PPE debugfs bind counts",
+"read": {
+"file": {
+"/sys/kernel/debug/ppe0/bind": [ "read" ],
+"/sys/kernel/debug/ppe1/bind": [ "read" ]
+},
+"ubus": {
+"file": [ "read" ]
+}
+}
+}
+}
