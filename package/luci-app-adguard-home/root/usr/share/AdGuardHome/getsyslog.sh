@@ -7,7 +7,7 @@ TMPLOG="/tmp/AdGuardHometmp.log"
 logread -e AdGuardHome > "$TMPLOG"
 logread -e AdGuardHome -f </dev/null >> "$TMPLOG" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null; rm -f "$TMPLOG" "$FLAG"; exit 0' INT TERM
+trap 'kill "$pid" 2>/dev/null; rm -f "$TMPLOG" "$FLAG"; exit 0' EXIT INT TERM
 
 echo "1" > "$FLAG"
 while true

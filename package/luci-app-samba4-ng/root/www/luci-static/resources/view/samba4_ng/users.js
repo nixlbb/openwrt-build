@@ -184,18 +184,30 @@ return view.extend({
 	},
 
 	handleDelete: function(username) {
-		if (!confirm('确定删除共享账号「' + username + '」吗？\n\n注意：仅移除 Samba 账号及对应的无登录系统账号，不会删除任何磁盘文件。'))
-			return;
-		callDelUser(username).then(function(res) {
-			if (res && res.ok) {
-				ui.addNotification(null, E('p', res.message || '已删除'), 'info');
-				window.setTimeout(function() { window.location.reload(); }, 800);
-			} else {
-				ui.addNotification(null, E('p', (res && res.error) || '删除失败'), 'error');
-			}
-		}).catch(function(err) {
-			ui.addNotification(null, E('p', '调用后端失败：' + (err && err.message ? err.message : String(err))), 'error');
-		});
+		ui.showModal('删除共享账号', [
+			E('p', { 'style': 'margin:0 0 8px 0;' }, '确定删除共享账号「' + username + '」吗？'),
+			E('p', { 'style': 'margin:0;color:#666;font-size:13px;' }, '注意：仅移除 Samba 账号及对应的无登录系统账号，不会删除任何磁盘文件。'),
+			E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
+				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-negative',
+					'click': function() {
+						ui.hideModal();
+						callDelUser(username).then(function(res) {
+							if (res && res.ok) {
+								ui.addNotification(null, E('p', res.message || '已删除'), 'info');
+								window.setTimeout(function() { window.location.reload(); }, 800);
+							} else {
+								ui.addNotification(null, E('p', (res && res.error) || '删除失败'), 'error');
+							}
+						}).catch(function(err) {
+							ui.addNotification(null, E('p', '调用后端失败：' + (err && err.message ? err.message : String(err))), 'error');
+						});
+					}
+				}, '确认删除')
+			])
+		]);
 	},
 
 	render: function(data) {

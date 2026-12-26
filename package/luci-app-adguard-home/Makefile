@@ -31,12 +31,6 @@ endef
 define Package/$(PKG_NAME)/preinst
 #!/bin/sh
 if [ -z "$${IPKG_INSTROOT}" ]; then
-	uci -q batch <<-EOF >/dev/null 2>&1
-		delete ucitrack.@AdGuardHome[-1]
-		add ucitrack AdGuardHome
-		set ucitrack.@AdGuardHome[-1].init=AdGuardHome
-		commit ucitrack
-	EOF
 	rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
 fi
 exit 0
@@ -72,10 +66,6 @@ define Package/$(PKG_NAME)/prerm
 if [ -z "$${IPKG_INSTROOT}" ]; then
 	/etc/init.d/AdGuardHome disable >/dev/null 2>&1 || true
 	/etc/init.d/AdGuardHome stop >/dev/null 2>&1 || true
-	uci -q batch <<-EOF >/dev/null 2>&1
-		delete ucitrack.@AdGuardHome[-1]
-		commit ucitrack
-	EOF
 fi
 exit 0
 endef

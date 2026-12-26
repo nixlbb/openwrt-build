@@ -85,10 +85,6 @@ tls:
   private_key_path: ""
 filters:
   - enabled: true
-    url: https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
-    name: AdGuard DNS filter
-    id: 1228750870
-  - enabled: true
     url: https://easylist-downloads.adblockplus.org/easylist.txt
     name: EasyList-去除国际网页中大多数广告，包括不需要的框架、图像和对象
     id: 139789112
@@ -109,8 +105,7 @@ filters:
     name: AdAway Default Blocklist
     id: 149789121
 whitelist_filters: []
-user_rules:
-
+user_rules: []
 dhcp:
   enabled: false
   interface_name: ""

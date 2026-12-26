@@ -118,8 +118,10 @@ return view.extend({
 				}
 
 				return common.fileExists(binpath).then(function(exists) {
-					if (!exists)
+					if (!exists) {
+						ui.addNotification(null, E('p', '未检测到 AdGuardHome 核心文件，已跳过语法校验直接写入配置。'), 'warning');
 						return commit();
+					}
 
 					return common.helper([ 'check-config', binpath, common.FILES.tmpConfig ]).then(function(res) {
 						if (res.code !== 0) {
@@ -145,8 +147,12 @@ return view.extend({
 				var uiel = o.getUIElement('AdGuardHome');
 				var ta = uiel ? uiel.node.firstElementChild : null;
 
-				if (!ta || !window.CodeMirror)
+				if (!ta)
 					return;
+				if (!window.CodeMirror) {
+					ui.addNotification(null, E('p', '代码编辑器加载失败，已切换为纯文本模式。'), 'warning');
+					return;
+				}
 
 				var editor = window.CodeMirror.fromTextArea(ta, {
 					mode: 'text/yaml',

@@ -29,6 +29,24 @@ var callResetDefaults = rpc.declare({
 	expect: {}
 });
 
+function confirmModal(title, lines, okLabel, onConfirm) {
+	var body = (Array.isArray(lines) ? lines : [ lines ]).map(function(txt) {
+		return E('p', { 'style': 'margin:0 0 8px 0;' }, txt);
+	});
+	body.push(E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
+		E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
+		' ',
+		E('button', {
+			'class': 'cbi-button cbi-button-negative',
+			'click': function() {
+				ui.hideModal();
+				onConfirm();
+			}
+		}, okLabel || '确认')
+	]));
+	ui.showModal(title, body);
+}
+
 function triggerDownload(filename, content) {
 	var blob = new Blob([ content ], { type: 'application/json;charset=utf-8' });
 	var url = URL.createObjectURL(blob);
@@ -170,21 +188,25 @@ return view.extend({
 					E('button', {
 						'class': 'cbi-button cbi-button-reset',
 						'click': function(ev) {
-							if (!confirm('确定要恢复 Samba4 默认配置吗？\n\n此操作会重置 /etc/config/samba4 并移除插件托管的模板配置块与定时重启任务，不会删除磁盘文件和系统账号。\n原配置会自动留存至 /etc/samba/samba4.bak。'))
-								return;
 							var btn = ev.currentTarget;
-							btn.disabled = true;
-							callResetDefaults().then(function(res) {
-								btn.disabled = false;
-								if (res && res.ok) {
-									ui.addNotification(null, E('p', res.message || '已恢复默认配置'), 'info');
-									window.setTimeout(function() { window.location.reload(); }, 800);
-								} else {
-									ui.addNotification(null, E('p', (res && res.error) || '恢复默认失败'), 'error');
-								}
-							}).catch(function(err) {
-								btn.disabled = false;
-								ui.addNotification(null, E('p', '恢复默认失败：' + (err && err.message ? err.message : String(err))), 'error');
+							confirmModal('恢复默认配置', [
+								'确定要恢复 Samba4 默认配置吗？',
+								'此操作会重置 /etc/config/samba4 并移除插件托管的模板配置块与定时重启任务，不会删除磁盘文件和系统账号。',
+								'原配置会自动留存至 /etc/samba/samba4.bak。'
+							], '确认恢复默认', function() {
+								btn.disabled = true;
+								callResetDefaults().then(function(res) {
+									btn.disabled = false;
+									if (res && res.ok) {
+										ui.addNotification(null, E('p', res.message || '已恢复默认配置'), 'info');
+										window.setTimeout(function() { window.location.reload(); }, 800);
+									} else {
+										ui.addNotification(null, E('p', (res && res.error) || '恢复默认失败'), 'error');
+									}
+								}).catch(function(err) {
+									btn.disabled = false;
+									ui.addNotification(null, E('p', '恢复默认失败：' + (err && err.message ? err.message : String(err))), 'error');
+								});
 							});
 						}
 					}, '恢复默认配置')

@@ -86,22 +86,7 @@ set_screen() {
 	esac
 
 	[ -x "$DISPLAY_BIN" ] || json_error "未找到屏幕显示程序" 3
-	if display_running; then
-		killall display >/dev/null 2>&1 || true
-		local _wait=0
-		while display_running && [ "$_wait" -lt 10 ]; do
-			if sleep 0.05 >/dev/null 2>&1; then
-				:
-			else
-				sleep 1
-				break
-			fi
-			_wait=$((_wait + 1))
-		done
-		if display_running; then
-			killall -9 display >/dev/null 2>&1 || true
-		fi
-	fi
+	kill_display_procs
 	"$DISPLAY_BIN" "$screen" </dev/null >/dev/null 2>&1 &
 }
 
@@ -115,9 +100,7 @@ persist_screen() {
 	esac
 
 	# Keep persistence and the visible screen change in one RPC operation. Commit
-	# the new value first, start the requested screen immediately, then complete
-	# the blocking flush. The UI can follow fb0 while sync is still finishing,
-	# without weakening the successful-return durability guarantee.
+	# the new value first, then start the requested screen immediately.
 	uci set display.settings.screen="$screen" || json_error "屏幕设置更新失败" 5
 	uci commit display || json_error "屏幕设置保存失败" 5
 
@@ -125,7 +108,6 @@ persist_screen() {
 		set_screen "$screen"
 	fi
 
-	sync || json_error "屏幕设置同步写入失败" 5
 	saved="$(uci -q get display.settings.screen 2>/dev/null)"
 	[ "$saved" = "$screen" ] || json_error "屏幕设置持久化校验失败" 5
 
@@ -163,6 +145,7 @@ turn_on() {
 	raw="$(percent_to_brightness "$percent")"
 	screen="$(configured_screen)"
 
+	rm -f "$SLEEP_FLAG"
 	power_on || json_error "背光电源启用失败" 4
 	set_brightness "$raw"
 	set_screen "$screen"
@@ -171,9 +154,11 @@ turn_on() {
 turn_off() {
 	local max
 
+	touch "$SLEEP_FLAG" 2>/dev/null || true
 	max="$(get_max_brightness)"
 	# Do not change this to zero: full duty is the hardware-off state on E87N.
 	set_brightness "$max"
+	kill_display_procs
 }
 
 set_percent() {
@@ -184,6 +169,7 @@ set_percent() {
 		json_error "亮度百分比无效（需为 0-100）" 2
 	fi
 
+	rm -f "$SLEEP_FLAG"
 	raw="$(percent_to_brightness "$percent")"
 	power_on || json_error "背光电源启用失败" 4
 	set_brightness "$raw"
@@ -217,8 +203,44 @@ framebuffer_ready() {
 		[ -r /sys/class/graphics/fb0/virtual_size ]
 }
 
+SLEEP_FLAG="/var/run/display-panel.sleep"
+
+display_pids() {
+	local _p _argv0
+	for _p in /proc/[0-9]*; do
+		[ "$_p" = "/proc/$$" ] && continue
+		_argv0="$(tr '\000' '\n' < "$_p/cmdline" 2>/dev/null | sed -n '1p')"
+		[ "$_argv0" = "$DISPLAY_BIN" ] && printf '%s\n' "${_p##*/}"
+	done
+}
+
 display_running() {
-	pidof display >/dev/null 2>&1
+	[ -n "$(display_pids)" ]
+}
+
+kill_display_procs() {
+	local _pids _pid _wait=0
+	_pids="$(display_pids)"
+	[ -n "$_pids" ] || return 0
+	for _pid in $_pids; do
+		kill "$_pid" >/dev/null 2>&1 || true
+	done
+	while display_running && [ "$_wait" -lt 10 ]; do
+		if sleep 0.05 >/dev/null 2>&1; then
+			:
+		else
+			sleep 1
+			break
+		fi
+		_wait=$((_wait + 1))
+	done
+	for _pid in $(display_pids); do
+		kill -9 "$_pid" >/dev/null 2>&1 || true
+	done
+}
+
+config_stamp() {
+	stat -c '%Y:%s' /etc/config/display 2>/dev/null || ls -l /etc/config/display 2>/dev/null || echo "none"
 }
 
 restore_display() {
@@ -243,12 +265,28 @@ cleanup_cron() {
 	local crondir="/etc/crontabs"
 	local tmp="${crondir}/.display-control-cron.$$"
 
-	[ -e "$crontab" ] || return 0
-	grep -q "$CRON_TAG$" "$crontab" 2>/dev/null || return 0
-
-	grep -v "$CRON_TAG$" "$crontab" > "$tmp" 2>/dev/null || true
+	[ -f "$crontab" ] || return 0
+	awk -v tag="$CRON_TAG" '
+		BEGIN { found = 0; tlen = length(tag) }
+		{
+			len = length($0)
+			if (len >= tlen && substr($0, len - tlen + 1) == tag) {
+				found = 1
+				next
+			}
+			print
+		}
+		END { exit (found ? 0 : 10) }
+	' "$crontab" > "$tmp"
+	local rc=$?
+	if [ "$rc" -eq 10 ]; then
+		rm -f "$tmp"
+		return 0
+	elif [ "$rc" -ne 0 ]; then
+		rm -f "$tmp"
+		json_error "旧版 root 定时任务读取或写入失败" 4
+	fi
 	chmod 0600 "$tmp" 2>/dev/null || true
-
 	mv -f "$tmp" "$crontab" || {
 		rm -f "$tmp"
 		json_error "旧版 root 定时任务清理失败" 4
@@ -257,44 +295,87 @@ cleanup_cron() {
 	/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
 }
 
+load_schedule_cache() {
+	C_ENABLED=0
+	feature_enabled && C_ENABLED=1
+	C_TIMER=0
+	cron_bool timer_enabled && C_TIMER=1
+	C_ON_EN=0
+	cron_bool power_on_enabled && C_ON_EN=1
+	C_ON_TIME="$(uci -q get display.settings.power_on_time 2>/dev/null)"
+	[ -n "$C_ON_TIME" ] || C_ON_TIME="07:30"
+	C_OFF_EN=0
+	cron_bool power_off_enabled && C_OFF_EN=1
+	C_OFF_TIME="$(uci -q get display.settings.power_off_time 2>/dev/null)"
+	[ -n "$C_OFF_TIME" ] || C_OFF_TIME="22:00"
+	C_SCHED=0
+	cron_bool brightness_schedule_enabled && C_SCHED=1
+	C_S2_TIME="$(uci -q get display.settings.brightness_slot2_time 2>/dev/null)"
+	C_S2_PCT="$(uci -q get display.settings.brightness_slot2_percent 2>/dev/null)"
+	is_uint "$C_S2_PCT" || C_S2_PCT=50
+	[ "$C_S2_PCT" -gt 100 ] && C_S2_PCT=100
+	C_S3_TIME="$(uci -q get display.settings.brightness_slot3_time 2>/dev/null)"
+	C_S3_PCT="$(uci -q get display.settings.brightness_slot3_percent 2>/dev/null)"
+	is_uint "$C_S3_PCT" || C_S3_PCT=50
+	[ "$C_S3_PCT" -gt 100 ] && C_S3_PCT=100
+}
+
+time_to_min() {
+	local h="${1%:*}" m="${1#*:}"
+	h="${h#0}"
+	m="${m#0}"
+	[ -n "$h" ] || h=0
+	[ -n "$m" ] || m=0
+	printf '%s' $(( h * 60 + m ))
+}
+
 run_due_tasks() {
-	local now on_time off_time slot_time slot_percent idx
+	local today="$1" now="$2" now_min off_fired=0
+	now_min="$(time_to_min "$now")"
 
-	now="$1"
-
-	if cron_bool timer_enabled; then
-		on_time="$(uci -q get display.settings.power_on_time 2>/dev/null)"
-		off_time="$(uci -q get display.settings.power_off_time 2>/dev/null)"
-
-		if cron_bool power_on_enabled && valid_time "${on_time:-07:30}" && [ "$now" = "${on_time:-07:30}" ]; then
-			( turn_on ) >/dev/null 2>&1 || true
+	if [ "$C_TIMER" = '1' ]; then
+		if [ "$C_ON_EN" = '1' ] && valid_time "$C_ON_TIME" && [ "$LAST_ON_DATE" != "$today" ]; then
+			if [ "$now_min" -ge "$(time_to_min "$C_ON_TIME")" ]; then
+				LAST_ON_DATE="$today"
+				( turn_on ) >/dev/null 2>&1 || true
+			fi
 		fi
 
-		if cron_bool power_off_enabled && valid_time "${off_time:-22:00}" && [ "$now" = "${off_time:-22:00}" ]; then
-			( turn_off ) >/dev/null 2>&1 || true
+		if [ "$C_OFF_EN" = '1' ] && valid_time "$C_OFF_TIME" && [ "$LAST_OFF_DATE" != "$today" ]; then
+			if [ "$now_min" -ge "$(time_to_min "$C_OFF_TIME")" ]; then
+				LAST_OFF_DATE="$today"
+				off_fired=1
+				( turn_off ) >/dev/null 2>&1 || true
+			fi
 		fi
 	fi
 
-	if cron_bool brightness_schedule_enabled; then
-		for idx in 2 3; do
-			slot_time="$(uci -q get "display.settings.brightness_slot${idx}_time" 2>/dev/null)"
-			slot_percent="$(uci -q get "display.settings.brightness_slot${idx}_percent" 2>/dev/null)"
-			is_uint "$slot_percent" || slot_percent=50
-			[ "$slot_percent" -gt 100 ] && slot_percent=100
-
-			if valid_time "$slot_time" && [ "$now" = "$slot_time" ]; then
-				( set_percent "$slot_percent" ) >/dev/null 2>&1 || true
+	if [ "$C_SCHED" = '1' ] && [ "$off_fired" = '0' ]; then
+		if valid_time "$C_S2_TIME" && [ "$LAST_S2_DATE" != "$today" ] && [ "$now_min" -ge "$(time_to_min "$C_S2_TIME")" ]; then
+			LAST_S2_DATE="$today"
+			if [ ! -f "$SLEEP_FLAG" ] && [ "$C_S2_TIME" != "$C_OFF_TIME" -o "$C_TIMER" != '1' -o "$C_OFF_EN" != '1' ]; then
+				( set_percent "$C_S2_PCT" ) >/dev/null 2>&1 || true
 			fi
-		done
+		fi
+		if valid_time "$C_S3_TIME" && [ "$LAST_S3_DATE" != "$today" ] && [ "$now_min" -ge "$(time_to_min "$C_S3_TIME")" ]; then
+			LAST_S3_DATE="$today"
+			if [ ! -f "$SLEEP_FLAG" ] && [ "$C_S3_TIME" != "$C_OFF_TIME" -o "$C_TIMER" != '1' -o "$C_OFF_EN" != '1' ]; then
+				( set_percent "$C_S3_PCT" ) >/dev/null 2>&1 || true
+			fi
+		fi
 	fi
 }
 
 daemon_loop() {
-	local now last fb_present last_restart uptime_now
+	local today now last_min fb_present last_restart uptime_now cfg_stamp cur_stamp
+	LAST_ON_DATE="" LAST_OFF_DATE="" LAST_S2_DATE="" LAST_S3_DATE=""
 
 	trap 'exit 0' INT TERM
 	cleanup_cron >/dev/null 2>&1 || true
-	feature_enabled || exit 0
+	cfg_stamp="$(config_stamp)"
+	load_schedule_cache
+	[ "$C_ENABLED" = '1' ] || exit 0
+	rm -f "$SLEEP_FLAG"
 
 	if framebuffer_ready; then
 		restore_display >/dev/null 2>&1 || true
@@ -304,37 +385,45 @@ daemon_loop() {
 		logger -t display-control 'Framebuffer unavailable; waiting for display device'
 	fi
 
-	last=""
+	last_min=""
 	last_restart=0
-	while feature_enabled; do
+	while :; do
+		cur_stamp="$(config_stamp)"
+		if [ "$cur_stamp" != "$cfg_stamp" ]; then
+			cfg_stamp="$cur_stamp"
+			load_schedule_cache
+			[ "$C_ENABLED" = '1' ] || break
+		fi
+
+		today="$(date +%Y-%m-%d)"
 		now="$(date +%H:%M)"
-		if [ "$now" != "$last" ]; then
-			run_due_tasks "$now"
-			last="$now"
+		if [ "$now" != "$last_min" ]; then
+			run_due_tasks "$today" "$now"
+			last_min="$now"
 		fi
 
-		if framebuffer_ready; then
-			uptime_now="$(cut -d. -f1 /proc/uptime 2>/dev/null)"
-			is_uint "$uptime_now" || uptime_now=0
+		if [ ! -f "$SLEEP_FLAG" ]; then
+			if framebuffer_ready; then
+				uptime_now="$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+				is_uint "$uptime_now" || uptime_now=0
 
-			if [ "$fb_present" != '1' ]; then
-				logger -t display-control 'Framebuffer restored; restarting saved display screen'
-				restore_display >/dev/null 2>&1 || true
-				last_restart="$uptime_now"
-				fb_present=1
-			elif ! display_running && [ $((uptime_now - last_restart)) -ge 5 ]; then
-				logger -t display-control 'Display process stopped; restarting saved display screen'
-				restore_display >/dev/null 2>&1 || true
-				last_restart="$uptime_now"
+				if [ "$fb_present" != '1' ]; then
+					logger -t display-control 'Framebuffer restored; restarting saved display screen'
+					restore_display >/dev/null 2>&1 || true
+					last_restart="$uptime_now"
+					fb_present=1
+				elif ! display_running && [ $((uptime_now - last_restart)) -ge 5 ]; then
+					logger -t display-control 'Display process stopped; restarting saved display screen'
+					restore_display >/dev/null 2>&1 || true
+					last_restart="$uptime_now"
+				fi
+			elif [ "$fb_present" != '0' ]; then
+				logger -t display-control 'Framebuffer removed; stopping stale display process'
+				kill_display_procs
+				fb_present=0
 			fi
-		elif [ "$fb_present" != '0' ]; then
-			logger -t display-control 'Framebuffer removed; stopping stale display process'
-			killall display >/dev/null 2>&1 || true
-			fb_present=0
 		fi
 
-		# A short interval makes replug recovery perceptibly automatic while the
-		# minute-level power and brightness schedules remain deduplicated above.
 		sleep 2
 	done
 
@@ -343,90 +432,22 @@ daemon_loop() {
 
 reload_service() {
 	cleanup_cron >/dev/null 2>&1 || true
-
-	if feature_enabled; then
-		/etc/init.d/display-control start </dev/null >/dev/null 2>&1 &
-	else
-		/etc/init.d/display-control stop </dev/null >/dev/null 2>&1 &
-	fi
+	/etc/init.d/display-control reload >/dev/null 2>&1 || true
 }
 
-is_daemon_pid() {
-	local pid="$1"
-
-	is_uint "$pid" || return 1
-	kill -0 "$pid" 2>/dev/null || return 1
-
-	if [ -r "/proc/$pid/cmdline" ]; then
-		tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q '/usr/sbin/display-control daemon'
-		return $?
-	fi
-
-	return 0
-}
-
-find_daemon_pids() {
-	if command -v pgrep >/dev/null 2>&1; then
-		pgrep -f '/usr/sbin/display-control daemon' 2>/dev/null || true
-	else
-		ps w | awk '/\/usr\/sbin\/display-control daemon/ && !/awk/ { print $1 }'
-	fi
-}
-
-stop_control_daemon() {
-	local pid alive pidfile="/var/run/display-control.pid"
-
-	if [ -s "$pidfile" ]; then
-		pid="$(cat "$pidfile" 2>/dev/null)"
-		is_daemon_pid "$pid" && kill "$pid" >/dev/null 2>&1 || true
-		rm -f "$pidfile"
-	fi
-
-	for pid in $(find_daemon_pids); do
-		[ "$pid" = "$$" ] && continue
-		is_daemon_pid "$pid" && kill "$pid" >/dev/null 2>&1 || true
-	done
-
-	alive=0
-	for pid in $(find_daemon_pids); do
-		[ "$pid" = "$$" ] && continue
-		if is_daemon_pid "$pid"; then
-			alive=1
-			break
-		fi
-	done
-
-	if [ "$alive" = '1' ]; then
-		sleep 1
-		for pid in $(find_daemon_pids); do
-			[ "$pid" = "$$" ] && continue
-			is_daemon_pid "$pid" && kill -9 "$pid" >/dev/null 2>&1 || true
-		done
-	fi
-}
 
 set_feature_enabled() {
 	local enabled="$1"
 
 	uci set display.settings.enabled="$enabled" || json_error "屏幕设置更新失败" 5
 	uci commit display || json_error "屏幕设置保存失败" 5
-	# The UI commits only on a discrete click or after a slider is released.
-	# Flush that single commit before returning so a later power loss does not
-	# leave the user-visible setting only in the kernel page cache.
-	sync
 
 	if [ "$enabled" = '1' ]; then
 		turn_on
-		# Start only after the committed enabled=1 state is authoritative. Avoid
-		# the previous detached reload race where a late stop could overwrite a
-		# newer enable click and leave LuCI reporting "display off" after F5.
 		/etc/init.d/display-control start >/dev/null 2>&1 || true
 	else
-		# Stop the scheduler synchronously before touching the panel so no older
-		# background stop/start operation can win after this click returns.
-		stop_control_daemon
+		/etc/init.d/display-control stop >/dev/null 2>&1 || true
 		turn_off
-		killall display >/dev/null 2>&1 || true
 	fi
 }
 
@@ -485,26 +506,24 @@ save_settings() {
 	slot3_time="$(time_value "${12}" "21:30")"
 	slot3_percent="$(percent_value "${13}" 10)"
 
-	uci set display.settings.enabled="$enabled"
-	uci set display.settings.brightness_percent="$percent"
-	uci set display.settings.screen="$screen"
-	uci set display.settings.timer_enabled="$timer_enabled"
-	uci set display.settings.power_on_enabled="$power_on_enabled"
-	uci set display.settings.power_on_time="$power_on_time"
-	uci set display.settings.power_off_enabled="$power_off_enabled"
-	uci set display.settings.power_off_time="$power_off_time"
-	uci set display.settings.brightness_schedule_enabled="$schedule_enabled"
-	# Remove the retired morning slot from upgrades as well as fresh installs.
-	uci -q delete display.settings.brightness_slot1_time
-	uci -q delete display.settings.brightness_slot1_percent
-	uci set display.settings.brightness_slot2_time="$slot2_time"
-	uci set display.settings.brightness_slot2_percent="$slot2_percent"
-	uci set display.settings.brightness_slot3_time="$slot3_time"
-	uci set display.settings.brightness_slot3_percent="$slot3_percent"
-	uci commit display || json_error "屏幕设置保存失败" 5
-	# Slider input events never reach this path; one release produces one
-	# durable UCI commit and one filesystem flush.
-	sync
+	uci -q batch <<-EOF || json_error "屏幕设置保存失败" 5
+		set display.settings.enabled='$enabled'
+		set display.settings.brightness_percent='$percent'
+		set display.settings.screen='$screen'
+		set display.settings.timer_enabled='$timer_enabled'
+		set display.settings.power_on_enabled='$power_on_enabled'
+		set display.settings.power_on_time='$power_on_time'
+		set display.settings.power_off_enabled='$power_off_enabled'
+		set display.settings.power_off_time='$power_off_time'
+		set display.settings.brightness_schedule_enabled='$schedule_enabled'
+		delete display.settings.brightness_slot1_time
+		delete display.settings.brightness_slot1_percent
+		set display.settings.brightness_slot2_time='$slot2_time'
+		set display.settings.brightness_slot2_percent='$slot2_percent'
+		set display.settings.brightness_slot3_time='$slot3_time'
+		set display.settings.brightness_slot3_percent='$slot3_percent'
+		commit display
+	EOF
 	[ "$reload_after" = '0' ] || reload_service
 }
 

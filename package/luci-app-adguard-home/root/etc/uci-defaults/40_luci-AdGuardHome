@@ -1,12 +1,6 @@
 #!/bin/sh
 chmod 755 /usr/bin/AdGuardHome /etc/init.d/AdGuardHome /usr/share/AdGuardHome/*.sh 2>/dev/null || true
-uci -q batch <<-EOF >/dev/null 2>&1
-	delete ucitrack.@AdGuardHome[-1]
-	add ucitrack AdGuardHome
-	set ucitrack.@AdGuardHome[-1].init=AdGuardHome
-	commit ucitrack
-	delete AdGuardHome.AdGuardHome.ucitracktest
-EOF
+uci -q delete AdGuardHome.AdGuardHome.ucitracktest >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
 # 升级迁移：/etc/config/AdGuardHome 是 conffile，从旧版升级时

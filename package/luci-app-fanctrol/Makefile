@@ -196,9 +196,9 @@ if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || :
 fi
 
-# Restart fancontrol so an older daemon left from upgrade (e.g. missing
-# source_*_present status keys) is replaced by the new binary immediately.
-if [ -x /etc/init.d/fancontrol ]; then
+# Only restart fancontrol manually during upgrades so an older daemon is
+# replaced by the new binary without causing an extra --stop blip on fresh install.
+if [ -n "$${PKG_UPGRADE}" ] && [ -x /etc/init.d/fancontrol ]; then
 	/etc/init.d/fancontrol restart >/dev/null 2>&1 || :
 fi
 

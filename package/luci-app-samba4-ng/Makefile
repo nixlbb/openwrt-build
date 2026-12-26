@@ -17,7 +17,7 @@ define Package/luci-app-samba4-ng
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Samba4 增强管理界面 (替代官方 luci-app-samba4)
-  DEPENDS:=+luci-base +samba4-server +samba4-utils +rpcd +jshn +jsonfilter +avahi-daemon +wsdd2 +prlimit
+  DEPENDS:=+luci-base +samba4-server +samba4-utils +rpcd +jshn +jsonfilter +avahi-daemon +wsdd2
   CONFLICTS:=luci-app-samba4
   PROVIDES:=luci-app-samba4
   PKGARCH:=all

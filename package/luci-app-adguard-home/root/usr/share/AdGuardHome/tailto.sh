@@ -15,4 +15,8 @@ esac
 tmpfile=$(mktemp "${target}.tail.XXXXXX" 2>/dev/null) || tmpfile=$(mktemp /tmp/tailtmp.XXXXXX) || exit 1
 trap 'rm -f "$tmpfile"' EXIT INT TERM
 
-tail -n "$lines" "$target" > "$tmpfile" && cat "$tmpfile" > "$target"
+if tail -n "$lines" "$target" > "$tmpfile"; then
+	mv -f "$tmpfile" "$target" 2>/dev/null || cat "$tmpfile" > "$target"
+else
+	exit 1
+fi

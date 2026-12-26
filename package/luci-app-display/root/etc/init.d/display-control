@@ -1,11 +1,12 @@
 #!/bin/sh /etc/rc.common
 
+USE_PROCD=1
+
 START=98
 STOP=10
 
-SERVICE_NAME="display"
 HELPER="/usr/sbin/display-control"
-PIDFILE="/var/run/display-control.pid"
+DISPLAY_BIN="/usr/sbin/display"
 
 feature_enabled() {
 	case "$(uci -q get display.settings.enabled 2>/dev/null)" in
@@ -14,105 +15,49 @@ feature_enabled() {
 	esac
 }
 
-is_daemon_pid() {
-	local pid="$1"
-
-	case "$pid" in
-		''|*[!0-9]*) return 1 ;;
-	esac
-
-	kill -0 "$pid" 2>/dev/null || return 1
-
-	if [ -r "/proc/$pid/cmdline" ]; then
-		tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q '/usr/sbin/display-control daemon'
-		return $?
-	fi
-
-	return 0
-}
-
-is_running() {
-	local pid
-
-	[ -s "$PIDFILE" ] || return 1
-	pid="$(cat "$PIDFILE" 2>/dev/null)"
-	is_daemon_pid "$pid"
-}
-
-find_daemon_pids() {
-	if command -v pgrep >/dev/null 2>&1; then
-		pgrep -f '/usr/sbin/display-control daemon' 2>/dev/null || true
-	else
-		ps w | awk '/\/usr\/sbin\/display-control daemon/ && !/awk/ { print $1 }'
-	fi
-}
-
-kill_daemons() {
-	local pid alive
-
-	for pid in $(find_daemon_pids); do
-		[ "$pid" = "$$" ] && continue
-		is_daemon_pid "$pid" && kill "$pid" >/dev/null 2>&1 || true
+kill_display_procs() {
+	local _p _argv0 _pids="" _pid
+	for _p in /proc/[0-9]*; do
+		[ "$_p" = "/proc/$$" ] && continue
+		_argv0="$(tr '\000' '\n' < "$_p/cmdline" 2>/dev/null | sed -n '1p')"
+		[ "$_argv0" = "$DISPLAY_BIN" ] && _pids="$_pids ${_p##*/}"
 	done
-
-	alive=0
-	for pid in $(find_daemon_pids); do
-		[ "$pid" = "$$" ] && continue
-		if is_daemon_pid "$pid"; then
-			alive=1
-			break
-		fi
+	[ -n "$_pids" ] || return 0
+	for _pid in $_pids; do
+		kill "$_pid" >/dev/null 2>&1 || true
 	done
-
-	if [ "$alive" = '1' ]; then
-		sleep 1
-		for pid in $(find_daemon_pids); do
-			[ "$pid" = "$$" ] && continue
-			is_daemon_pid "$pid" && kill -9 "$pid" >/dev/null 2>&1 || true
-		done
-	fi
+	sleep 1
+	for _pid in $_pids; do
+		kill -0 "$_pid" 2>/dev/null && kill -9 "$_pid" >/dev/null 2>&1 || true
+	done
 }
 
-start() {
+service_triggers() {
+	procd_add_reload_trigger "display"
+}
+
+start_service() {
 	[ -x "$HELPER" ] || return 0
-
 	"$HELPER" cleanup-cron >/dev/null 2>&1 || true
 
 	if ! feature_enabled; then
-		rm -f "$PIDFILE"
 		"$HELPER" off >/dev/null 2>&1 || true
+		kill_display_procs
 		return 0
 	fi
 
-	if is_running; then
-		return 0
-	fi
-
-	rm -f "$PIDFILE"
-	mkdir -p /var/run
-	"$HELPER" daemon </dev/null >/dev/null 2>&1 &
-	echo "$!" > "$PIDFILE"
+	procd_open_instance "daemon"
+	procd_set_param command "$HELPER" daemon
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
 }
 
-stop() {
-	local pid
-
-	if [ -s "$PIDFILE" ]; then
-		pid="$(cat "$PIDFILE" 2>/dev/null)"
-		is_daemon_pid "$pid" && kill "$pid" >/dev/null 2>&1 || true
-		rm -f "$PIDFILE"
-	fi
-
-	kill_daemons
-	"$HELPER" off >/dev/null 2>&1 || true
-	killall "$SERVICE_NAME" >/dev/null 2>&1 || true
+stop_service() {
+	[ -x "$HELPER" ] && "$HELPER" off >/dev/null 2>&1 || true
+	kill_display_procs
 }
 
-restart() {
+reload_service() {
 	stop
 	start
-}
-
-reload() {
-	restart
 }

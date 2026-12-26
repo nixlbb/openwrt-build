@@ -30,6 +30,23 @@ var callKickSession = rpc.declare({
 	expect: {}
 });
 
+function confirmModal(title, message, okLabel, onConfirm) {
+	ui.showModal(title, [
+		E('p', { 'style': 'margin:0 0 8px 0;' }, message),
+		E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
+			E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
+			' ',
+			E('button', {
+				'class': 'cbi-button cbi-button-negative',
+				'click': function() {
+					ui.hideModal();
+					onConfirm();
+				}
+			}, okLabel || '确认')
+		])
+	]);
+}
+
 function statusBadge(running, extra, installed) {
 	if (installed === false) {
 		return E('span', {
@@ -51,9 +68,9 @@ return view.extend({
 	},
 
 	handleServiceAction: function(action) {
-		if (action === 'stop' && !confirm('确定要停止 Samba4 服务吗？当前局域网内的文件传输将会中断。'))
-			return;
-		ui.showModal('执行中', [ E('p', { 'class': 'spinning' }, '正在对 Samba4 服务执行操作：' + action + ' ...') ]);
+		var self = this;
+		var runAction = function() {
+			ui.showModal('执行中', [ E('p', { 'class': 'spinning' }, '正在对 Samba4 服务执行操作：' + action + ' ...') ]);
 		return callServiceAction(action).then(function(res) {
 			ui.hideModal();
 			if (res && res.ok) {
@@ -62,24 +79,30 @@ return view.extend({
 			} else {
 				ui.addNotification(null, E('p', (res && res.error) || '操作失败'), 'error');
 			}
-		}).catch(function(err) {
-			ui.hideModal();
-			ui.addNotification(null, E('p', '调用失败：' + (err && err.message ? err.message : String(err))), 'error');
-		});
+			}).catch(function(err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', '调用失败：' + (err && err.message ? err.message : String(err))), 'error');
+			});
+		};
+		if (action === 'stop') {
+			confirmModal('停止 Samba4 服务', '确定要停止 Samba4 服务吗？当前局域网内的文件传输将会中断。', '确认停止', runAction);
+			return;
+		}
+		return runAction();
 	},
 
 	handleKick: function(pid, user, machine) {
-		if (!confirm('确定要断开用户 ' + user + '（' + machine + '，PID ' + pid + '）的连接吗？'))
-			return;
-		return callKickSession(parseInt(pid, 10)).then(function(res) {
-			if (res && res.ok) {
-				ui.addNotification(null, E('p', res.message || '已断开会话'), 'info');
-				window.setTimeout(function() { window.location.reload(); }, 800);
-			} else {
-				ui.addNotification(null, E('p', (res && res.error) || '断开失败'), 'error');
-			}
-		}).catch(function(err) {
-			ui.addNotification(null, E('p', '调用后端失败：' + (err && err.message ? err.message : String(err))), 'error');
+		confirmModal('断开客户端连接', '确定要断开用户 ' + user + '（' + machine + '，PID ' + pid + '）的连接吗？', '确认断开', function() {
+			callKickSession(parseInt(pid, 10)).then(function(res) {
+				if (res && res.ok) {
+					ui.addNotification(null, E('p', res.message || '已断开会话'), 'info');
+					window.setTimeout(function() { window.location.reload(); }, 800);
+				} else {
+					ui.addNotification(null, E('p', (res && res.error) || '断开失败'), 'error');
+				}
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', '调用后端失败：' + (err && err.message ? err.message : String(err))), 'error');
+			});
 		});
 	},
 

@@ -231,8 +231,9 @@ function bootFanControl() {
         });
     }
 
-    function updateTemperatureReadings(sources, nextControlSource) {
+    function updateTemperatureReadings(sources, nextControlSource, snapshotFresh) {
         if (!Array.isArray(sources)) return;
+        if (snapshotFresh === false) return;
         var nextReadings = {};
         tempSourceKeys.forEach(function (key) {
             nextReadings[key] = { state: 'missing', temp: null, present: false };
@@ -658,7 +659,7 @@ function bootFanControl() {
             temp = nextTemp;
             rpm = nextRpm;
             speed = nextSpeed;
-            updateTemperatureReadings(data.sources, data.control_source);
+            updateTemperatureReadings(data.sources, data.control_source, data.snapshot_fresh);
             var input = $('.manual-speed');
             if (input && !manualDirty && input.value !== String(speed)) input.value = speed;
             if (changed) { render(); drawCurve(); }
@@ -1121,20 +1122,30 @@ function bootFanControl() {
             }
             ev.preventDefault();
         });
-        window.addEventListener('mousemove', function (ev) {
+        onWindowMouseMove = function (ev) {
+            if (!isViewMounted()) {
+                cleanupView();
+                return;
+            }
             if (!pageReady || saveBusy) return;
             if (draggingIdx !== -1) {
                 curveEditDirty = updateCurveNode(canvas, draggingIdx, ev.clientY) || curveEditDirty;
             }
-        });
-        window.addEventListener('mouseup', function () {
+        };
+        onWindowMouseUp = function () {
+            if (!isViewMounted()) {
+                cleanupView();
+                return;
+            }
             var shouldSave = draggingIdx !== -1 && curveEditDirty;
             draggingIdx = -1;
             curveEditDirty = false;
             canvas.style.cursor = hoverIdx !== -1 ? 'grab' : '';
             drawCurve();
             if (shouldSave) saveConfig({ message: '温控曲线已自动保存并生效。' });
-        });
+        };
+        window.addEventListener('mousemove', onWindowMouseMove);
+        window.addEventListener('mouseup', onWindowMouseUp);
         canvas.addEventListener('touchstart', function (ev) {
             if (!pageReady || saveBusy) return;
             if (activeTouchId !== null || !ev.changedTouches.length) return;
@@ -1232,6 +1243,8 @@ function bootFanControl() {
         window.addEventListener('pageshow', onPageShow);
     }
 
+    var onWindowMouseMove = null;
+    var onWindowMouseUp = null;
     var onWindowScroll = null;
     var onVisibilityChange = null;
     var onPageHide = null;
@@ -1252,6 +1265,10 @@ function bootFanControl() {
             window.clearTimeout(scrollPauseTimer);
             scrollPauseTimer = 0;
         }
+        if (showToast.timer) {
+            window.clearTimeout(showToast.timer);
+            showToast.timer = 0;
+        }
         if (layoutFrame) {
             window.cancelAnimationFrame(layoutFrame);
             layoutFrame = 0;
@@ -1265,6 +1282,14 @@ function bootFanControl() {
             rotorObserver = null;
         }
         window.removeEventListener('resize', handleWindowResize);
+        if (onWindowMouseMove) {
+            window.removeEventListener('mousemove', onWindowMouseMove);
+            onWindowMouseMove = null;
+        }
+        if (onWindowMouseUp) {
+            window.removeEventListener('mouseup', onWindowMouseUp);
+            onWindowMouseUp = null;
+        }
         if (onWindowScroll) window.removeEventListener('scroll', onWindowScroll);
         if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
         if (onPageHide) window.removeEventListener('pagehide', onPageHide);
@@ -1287,8 +1312,8 @@ function bootFanControl() {
             pageReady = false;
             updateSaveButtons();
             if (uiOwned) {
-                showToast('读取风扇配置失败，保存功能已禁用。');
-                startStatusPolling();
+                stopStatusPolling();
+                showToast('读取风扇配置失败，保存功能已禁用，请刷新重试。');
             } else if (!takeoverTimer) {
                 showToast('无法取得风扇页面独占控制权。');
             }

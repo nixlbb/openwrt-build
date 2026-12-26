@@ -200,20 +200,32 @@ return view.extend({
 					click: function(ev) {
 						ev.stopPropagation();
 						if (isBusy) return;
-						if (!confirm('确定删除已上传的 ' + f.name + ' 吗？')) return;
 						const btn = ev.currentTarget;
-						btn.disabled = true;
-						callDeleteFile(f.name).then(function(res) {
-							if (res && res.code !== 0) {
-								btn.disabled = false;
-								ui.addNotification(null, E('p', res.error || '删除文件失败'), 'error');
-								return;
-							}
-							return refreshFiles();
-						}).catch(function(err) {
-							btn.disabled = false;
-							ui.addNotification(null, E('p', '删除文件失败：' + (err && err.message ? err.message : String(err))), 'error');
-						});
+						ui.showModal('删除已上传文件', [
+							E('p', { 'style': 'margin:0 0 8px 0;' }, '确定删除已上传的 ' + f.name + ' 吗？'),
+							E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
+								E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
+								' ',
+								E('button', {
+									'class': 'cbi-button cbi-button-negative',
+									'click': function() {
+										ui.hideModal();
+										btn.disabled = true;
+										callDeleteFile(f.name).then(function(res) {
+											if (res && res.code !== 0) {
+												btn.disabled = false;
+												ui.addNotification(null, E('p', res.error || '删除文件失败'), 'error');
+												return;
+											}
+											return refreshFiles();
+										}).catch(function(err) {
+											btn.disabled = false;
+											ui.addNotification(null, E('p', '删除文件失败：' + (err && err.message ? err.message : String(err))), 'error');
+										});
+									}
+								}, '确认删除')
+							])
+						]);
 					}
 				}, '删除');
 
@@ -285,8 +297,8 @@ return view.extend({
 				ui.addNotification(null, E('p', '上传文件为空（0 字节），已取消上传。'), 'warning');
 				return;
 			}
-			if (isBusy && safeName === selectedName) {
-				ui.addNotification(null, E('p', '该软件包正在安装中，请等待安装完成后再覆盖上传。'), 'warning');
+			if (isBusy && files.some(function(x) { return x.name === safeName; })) {
+				ui.addNotification(null, E('p', '当前有安装任务进行中，请勿覆盖已上传的同名软件包。'), 'warning');
 				return;
 			}
 			const targetPath = '/tmp/apkinstaller/' + safeName;
@@ -338,16 +350,17 @@ return view.extend({
 			'type': 'button',
 			click: function(ev) {
 				ev.stopPropagation();
+				if (isUploading) return;
 				fileInput.click();
 			}
 		}, '选择文件');
 
 		const dropZone = E('div', {
 			'class': 'apki-drop',
-			click: function() { fileInput.click(); }
+			click: function() { if (!isUploading) fileInput.click(); }
 		}, [
 			E('div', { 'class': 'apki-drop-title' }, '拖拽 .apk 软件包到这里上传'),
-			E('div', { 'class': 'apki-drop-sub' }, '或点击下方按钮选择本地文件（上传后暂存在 /tmp/apkinstaller/）'),
+			E('div', { 'class': 'apki-drop-sub' }, '或点击下方按钮选择本地文件（暂存在 /tmp/apkinstaller/ 内存盘，注意勿上传过大文件）'),
 			E('div', { 'class': 'apki-actions' }, [ selectBtn, progressText ]),
 			fileInput
 		]);
@@ -450,7 +463,7 @@ return view.extend({
 				E('div', { 'style': 'display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:16px;' }, [
 					E('label', { 'class': 'apki-opt' }, [
 						untrustedChk,
-						E('span', {}, '添加 --allow-untrusted')
+						E('span', {}, '添加 --allow-untrusted（默认跳过签名校验，便于安装本地包）')
 					]),
 					installBtn
 				])
@@ -472,6 +485,7 @@ return view.extend({
 				poll.remove(pollFn);
 				return;
 			}
+			if (!isBusy) return;
 			return refreshLog();
 		};
 		poll.add(pollFn, 2);

@@ -77,6 +77,39 @@ function splitList(str) {
 	return String(str).split(/[\s,]+/).filter(Boolean);
 }
 
+function pickSyncMode(mask) {
+	var m = (mask || '').trim();
+	return (m === '0755' || m === '0775' || m === '0777') ? m : '0775';
+}
+
+function isForbiddenSharePath(p) {
+	if (!p || p.charAt(0) !== '/') return true;
+	if (p === '/' || p.indexOf('..') >= 0) return true;
+	var forbidden = ['/etc','/bin','/sbin','/usr','/lib','/lib64','/proc','/sys','/dev','/rom','/tmp','/root','/var','/www','/boot','/run'];
+	for (var i = 0; i < forbidden.length; i++) {
+		var pre = forbidden[i];
+		if (p === pre || p.indexOf(pre + '/') === 0) return true;
+	}
+	return false;
+}
+
+function confirmModal(title, message, okLabel, onConfirm) {
+	ui.showModal(title, [
+		E('p', { 'style': 'margin:0 0 8px 0;' }, message),
+		E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
+			E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
+			' ',
+			E('button', {
+				'class': 'cbi-button cbi-button-negative',
+				'click': function() {
+					ui.hideModal();
+					onConfirm();
+				}
+			}, okLabel || '确认')
+		])
+	]);
+}
+
 function uniqueList(arr) {
 	var seen = {};
 	var out = [];
@@ -296,6 +329,8 @@ return view.extend({
 		var createMaskInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': s.create_mask || '0664', 'style': 'width:90px;' });
 		var dirMaskInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': s.dir_mask || '0775', 'style': 'width:90px;' });
 		var syncPermChk = E('input', { 'type': 'checkbox', 'checked': 'checked' });
+		var inlineWarnBox = E('div', { 'style': 'display:none;margin-top:10px;padding:10px;background:#fcf8e3;border:1px solid #faebcc;border-radius:4px;color:#8a6d3b;font-size:13px;' });
+		var ackWarnKey = '';
 
 		var validUsers = splitList(s.users);
 		var writeUsers = splitList(s.write_list);
@@ -489,9 +524,10 @@ return view.extend({
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, '同步磁盘目录权限'),
 				E('div', { 'class': 'cbi-value-field' }, [
-					E('label', {}, [ syncPermChk, ' 保存时默认按 0775 同步共享根目录属主与权限（仅支持 0755/0775/0777，避免大盘卡死）' ])
+					E('label', {}, [ syncPermChk, ' 保存时同步共享根目录属主与权限（目录掩码为 0755/0775/0777 时自动沿用，否则按 0775，避免大盘卡死）' ])
 				])
 			]),
+			inlineWarnBox,
 			E('div', { 'class': 'right', 'style': 'margin-top:14px;' }, [
 				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '取消'),
 				' ',
@@ -510,6 +546,10 @@ return view.extend({
 						}
 						if (/[\[\]\x00-\x1f\x7f]/.test(shareName)) {
 							ui.addNotification(null, E('p', '共享名称不能包含 [ ] 或控制字符'), 'warning');
+							return;
+						}
+						if (isForbiddenSharePath(sharePath)) {
+							ui.addNotification(null, E('p', '安全保护：共享路径必须为绝对路径，且不能指向系统目录或包含 ..'), 'warning');
 							return;
 						}
 						if (!/^0[0-7]{3}$/.test(cMask) || !/^0[0-7]{3}$/.test(dMask)) {
@@ -531,6 +571,29 @@ return view.extend({
 								denyList.push(u.username);
 							}
 						});
+
+						var warnMsgs = [];
+						if (sharePath === '/overlay' || sharePath.indexOf('/overlay/') === 0) {
+							warnMsgs.push('你选择了 /overlay（路由器系统闪存空间），写入大文件或开启回收站可能撑满闪存，导致配置无法保存或管理界面异常。');
+						}
+						if (!guestChk.checked && allow.length === 0) {
+							warnMsgs.push('当前未勾选「允许匿名访问」且未给任何账号授权；在 Samba4 中，valid users 为空时后续新建的账号可能默认获得访问权限。');
+						}
+						if (warnMsgs.length > 0) {
+							var curWarnKey = sharePath + '|' + (guestChk.checked ? '1' : '0') + '|' + allow.length;
+							if (ackWarnKey !== curWarnKey) {
+								ackWarnKey = curWarnKey;
+								dom.content(inlineWarnBox, warnMsgs.map(function(m) {
+									return E('p', { 'style': 'margin:0 0 6px 0;' }, '提示：' + m);
+								}).concat([
+									E('p', { 'style': 'margin:0;font-weight:bold;' }, '如确认仍要继续保存，请再次点击右下角「保存并应用」。')
+								]));
+								inlineWarnBox.style.display = 'block';
+								saveBtn.textContent = '确认并保存';
+								return;
+							}
+						}
+						inlineWarnBox.style.display = 'none';
 
 						var targetSid = isNew ? uci.add('samba4', 'sambashare') : sid;
 						uci.set('samba4', targetSid, 'name', shareName);
@@ -597,7 +660,7 @@ return view.extend({
 		});
 						}).then(function() {
 							if (syncPermChk.checked) {
-								return callSyncDirPerm(sharePath, fuser, '0775');
+								return callSyncDirPerm(sharePath, fuser, pickSyncMode(dMask));
 							}
 							return { ok: true };
 						}).then(function(permRes) {
@@ -605,7 +668,13 @@ return view.extend({
 								ui.addNotification(null, E('p', '共享已保存，但目录权限同步提示：' + permRes.error), 'warning');
 							}
 							return callServiceAction('restart');
-						}).then(function() {
+						}).then(function(rstRes) {
+							if (rstRes && rstRes.ok === false) {
+								saveBtn.disabled = false;
+								saveBtn.textContent = '保存并应用';
+								ui.addNotification(null, E('p', '共享已保存，但重启 Samba4 失败：' + (rstRes.error || '请检查配置预览或系统日志')), 'error');
+								return;
+							}
 							ui.hideModal();
 							window.location.reload();
 						}).catch(function(err) {
@@ -620,21 +689,21 @@ return view.extend({
 	},
 
 	handleDeleteShare: function(sid, name) {
-		if (!confirm('确定移除共享「' + name + '」吗？（不会删除磁盘上的文件）'))
-			return;
-		uci.remove('samba4', sid);
-		uci.save().then(function() { return uci.apply().catch(function(err) {
-			var msg = (err && err.message) ? err.message : String(err || '');
-			if (/code 5|No data|无已接收数据/i.test(msg)) {
-				return;
-			}
-			throw err;
-		}); })
-			.then(function() { return callServiceAction('restart'); })
-			.then(function() { window.location.reload(); })
-			.catch(function(err) {
-				ui.addNotification(null, E('p', '删除共享失败：' + (err && err.message ? err.message : String(err))), 'error');
-			});
+		confirmModal('移除共享', '确定移除共享「' + name + '」吗？（不会删除磁盘上的文件）', '确认移除', function() {
+			uci.remove('samba4', sid);
+			uci.save().then(function() { return uci.apply().catch(function(err) {
+				var msg = (err && err.message) ? err.message : String(err || '');
+				if (/code 5|No data|无已接收数据/i.test(msg)) {
+					return;
+				}
+				throw err;
+			}); })
+				.then(function() { return callServiceAction('restart'); })
+				.then(function() { window.location.reload(); })
+				.catch(function(err) {
+					ui.addNotification(null, E('p', '删除共享失败：' + (err && err.message ? err.message : String(err))), 'error');
+				});
+		});
 	},
 
 	buildRecycleSection: function(items) {
@@ -649,21 +718,23 @@ return view.extend({
 		}
 
 		function doClean(item, days, btn) {
+			var title = days > 0 ? '清理过期回收站文件' : '清空回收站';
 			var msg = days > 0
 				? ('确定清理共享「' + item.name + '」回收站中超过 ' + days + ' 天的文件吗？')
 				: ('确定清空共享「' + item.name + '」的整个回收站吗？删除后无法恢复！');
-			if (!confirm(msg)) return;
-			if (btn) btn.disabled = true;
-			callCleanRecycle(item.path, days).then(function(res) {
-				if (btn) btn.disabled = false;
-				if (res && res.ok) {
-					ui.addNotification(null, E('p', res.message || '清理完成'), 'info');
-					return refreshRecycle();
-				}
-				ui.addNotification(null, E('p', (res && res.error) || '清理失败'), 'error');
-			}).catch(function(err) {
-				if (btn) btn.disabled = false;
-				ui.addNotification(null, E('p', '清理失败：' + (err && err.message ? err.message : String(err))), 'error');
+			confirmModal(title, msg, days > 0 ? '确认清理' : '确认清空', function() {
+				if (btn) btn.disabled = true;
+				callCleanRecycle(item.path, days).then(function(res) {
+					if (btn) btn.disabled = false;
+					if (res && res.ok) {
+						ui.addNotification(null, E('p', res.message || '清理完成'), 'info');
+						return refreshRecycle();
+					}
+					ui.addNotification(null, E('p', (res && res.error) || '清理失败'), 'error');
+				}).catch(function(err) {
+					if (btn) btn.disabled = false;
+					ui.addNotification(null, E('p', '清理失败：' + (err && err.message ? err.message : String(err))), 'error');
+				});
 			});
 		}
 
@@ -771,7 +842,7 @@ return view.extend({
 									return;
 								}
 								btn.disabled = true;
-								callSyncDirPerm(s.path, s.force_user || 'root', '0775').then(function(res) {
+								callSyncDirPerm(s.path, s.force_user || 'root', pickSyncMode(s.dir_mask)).then(function(res) {
 									btn.disabled = false;
 									if (res && res.ok) ui.addNotification(null, E('p', res.message), 'info');
 									else ui.addNotification(null, E('p', (res && res.error) || '同步失败'), 'error');

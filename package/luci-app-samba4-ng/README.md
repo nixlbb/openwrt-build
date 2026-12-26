@@ -8,7 +8,6 @@
    - 查看 `smbd` / `nmbd` / `avahi-daemon` 运行状态、Samba 版本与开机自启状态。
    - 一键启动、停止、重启与刷新服务。
    - 在线客户端连接列表（优先 `smbstatus`，并内置 `/proc/net/tcp` 兜底展示）与踢出连接。
-   - 最近 Samba 日志查看。
 2. **账号与用户组 (`users.js`)**
    - 新建、删除、启用/禁用 Samba 共享账号及修改密码（无登录系统账号 `/bin/false`，家目录 `/nonexistent`）。
    - 用户组管理与批量授权支持。

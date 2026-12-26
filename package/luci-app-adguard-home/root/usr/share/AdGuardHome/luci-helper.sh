@@ -41,18 +41,36 @@ is_allowed_log() {
 	return 1
 }
 
+is_allowed_bin() {
+	local b="$1" cfg_bin
+	[ -n "$b" ] || return 1
+	case "$b" in *..*) return 1 ;; esac
+	cfg_bin=$(uci_get binpath)
+	[ -n "$cfg_bin" ] || cfg_bin="/usr/bin/AdGuardHome"
+	[ "$b" = "$cfg_bin" ] && [ -f "$b" ] && [ -x "$b" ]
+}
+
 case "$1" in
 version)
 	bin="$2"
 	[ -n "$bin" ] || bin=$(uci_get binpath)
-	[ -x "$bin" ] || exit 1
+	[ -n "$bin" ] || bin="/usr/bin/AdGuardHome"
+	is_allowed_bin "$bin" || { echo "forbidden binary path" >&2; exit 2; }
 	exec "$bin" --version 2>&1
 	;;
 
 check-config)
 	bin="$2"
 	file="$3"
-	[ -x "$bin" ] || { echo "binary not executable: $bin" >&2; exit 2; }
+	[ -n "$bin" ] || bin=$(uci_get binpath)
+	[ -n "$bin" ] || bin="/usr/bin/AdGuardHome"
+	is_allowed_bin "$bin" || { echo "forbidden binary path" >&2; exit 2; }
+	cfg_file=$(uci_get configpath)
+	[ -n "$cfg_file" ] || cfg_file="/etc/AdGuardHome.yaml"
+	case "$file" in *..*) echo "invalid config path" >&2; exit 2 ;; esac
+	if [ "$file" != "$cfg_file" ]; then
+		case "$file" in /tmp/*) ;; *) echo "forbidden config path" >&2; exit 2 ;; esac
+	fi
 	[ -f "$file" ] || { echo "config not found: $file" >&2; exit 2; }
 	exec "$bin" -c "$file" --check-config 2>&1
 	;;
@@ -108,9 +126,8 @@ update-start)
 	rm -f "$UPDATE_ERR"
 	: > "$UPDATE_LOG"
 	touch "$UPDATE_LOCK"
-	(
-		/usr/share/AdGuardHome/update_core.sh $force </dev/null >"$UPDATE_LOG" 2>&1 &
-	)
+	/usr/share/AdGuardHome/update_core.sh $force </dev/null >"$UPDATE_LOG" 2>&1 &
+	echo "$!" > "$UPDATE_PID"
 	echo "started"
 	;;
 
@@ -125,10 +142,14 @@ syslog-start)
 config-apply)
 	tmp="$2"
 	dst="$3"
+	cfg_dst=$(uci_get configpath)
+	[ -n "$cfg_dst" ] || cfg_dst="/etc/AdGuardHome.yaml"
 	case "$tmp" in /tmp/*) ;; *) echo "invalid temp path" >&2; exit 2 ;; esac
 	case "$tmp" in *..*) echo "invalid temp path" >&2; exit 2 ;; esac
 	[ -s "$tmp" ] || exit 1
-	[ -n "$dst" ] || dst=$(uci_get configpath)
+	[ -n "$dst" ] || dst="$cfg_dst"
+	case "$dst" in *..*) echo "forbidden destination path" >&2; exit 2 ;; esac
+	[ "$dst" = "$cfg_dst" ] || { echo "forbidden destination path" >&2; exit 2; }
 	mv -f "$tmp" "$dst" || exit 1
 	/etc/init.d/$CONFIG reload >/dev/null 2>&1
 	echo "applied"

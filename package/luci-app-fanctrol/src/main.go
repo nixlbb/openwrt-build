@@ -83,12 +83,41 @@ func logMessage(message string) {
 	_ = exec.Command("logger", "-t", "fancontrol", "--", message).Run()
 }
 
-func uciGet(option, fallback string) string {
-	out, err := exec.Command("uci", "-q", "get", "fancontrol.settings."+option).Output()
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return fallback
+func uciShowSettings() map[string]string {
+	vals := make(map[string]string)
+	out, err := exec.Command("uci", "-q", "show", "fancontrol.settings").Output()
+	if err != nil {
+		return vals
 	}
-	return strings.TrimSpace(string(out))
+	const prefix = "fancontrol.settings."
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		kv := strings.TrimPrefix(line, prefix)
+		idx := strings.IndexByte(kv, '=')
+		if idx <= 0 {
+			continue
+		}
+		key := kv[:idx]
+		val := kv[idx+1:]
+		if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
+			val = strings.ReplaceAll(val[1:len(val)-1], "'\\''", "'")
+		}
+		val = strings.TrimSpace(val)
+		if val != "" {
+			vals[key] = val
+		}
+	}
+	return vals
+}
+
+func uciMapGet(vals map[string]string, option, fallback string) string {
+	if v, ok := vals[option]; ok && v != "" {
+		return v
+	}
+	return fallback
 }
 
 func findCooling() string {
@@ -112,21 +141,20 @@ func findCooling() string {
 
 func setFanPercent(cooling string, percent int) error {
 	percent = clamp(percent, 0, 100)
-	_ = os.WriteFile(speedFile, []byte(fmt.Sprintf("%d\n", percent)), 0600)
 	maxState, err := readInt(filepath.Join(cooling, "max_state"))
 	if err != nil || maxState <= 0 {
 		return errors.New("invalid max_state")
 	}
 	state := clamp((percent*maxState+50)/100, 0, maxState)
 	statePath := filepath.Join(cooling, "cur_state")
-	if readTrim(statePath) == strconv.Itoa(state) {
-		return nil
-	}
-	if err := os.WriteFile(statePath, []byte(fmt.Sprintf("%d\n", state)), 0644); err != nil {
-		if readTrim(statePath) != strconv.Itoa(state) {
-			return err
+	if readTrim(statePath) != strconv.Itoa(state) {
+		if err := os.WriteFile(statePath, []byte(fmt.Sprintf("%d\n", state)), 0644); err != nil {
+			if readTrim(statePath) != strconv.Itoa(state) {
+				return err
+			}
 		}
 	}
+	_ = os.WriteFile(speedFile, []byte(fmt.Sprintf("%d\n", percent)), 0600)
 	return nil
 }
 
@@ -185,9 +213,10 @@ func newController() *controller {
 }
 
 func (c *controller) loadConfig() {
-	c.enabled = uciGet("enable", "1")
-	c.curve = uciGet("curve", defaultCurve)
-	c.selected, c.selectedOK = normalizeSource(uciGet("temp_sources", "cpu"))
+	vals := uciShowSettings()
+	c.enabled = uciMapGet(vals, "enable", "1")
+	c.curve = uciMapGet(vals, "curve", defaultCurve)
+	c.selected, c.selectedOK = normalizeSource(uciMapGet(vals, "temp_sources", "cpu"))
 	c.discoverIn, c.nvmeBackoff = 0, 5
 }
 
@@ -466,7 +495,10 @@ func (c *controller) cycle() error {
 		}
 		state, _ := readInt(filepath.Join(c.cooling, "cur_state"))
 		c.writeStatus(temp, speed, state, message, source)
-		logMessage(message)
+		if message != c.lastError {
+			logMessage(message)
+			c.lastError = message
+		}
 		return err
 	}
 	state, _ := readInt(filepath.Join(c.cooling, "cur_state"))
@@ -545,7 +577,9 @@ func main() {
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	for {
 		if err := c.cycle(); err != nil {
-			os.Exit(1)
+			if cooling := findCooling(); cooling != "" {
+				c.cooling = cooling
+			}
 		}
 		timer := time.NewTimer(time.Second)
 		select {

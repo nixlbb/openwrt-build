@@ -7,7 +7,7 @@
 
 var HELPER = '/usr/sbin/display-control';
 var FRAME_SNAPSHOT = '/tmp/display-framebuffer.raw';
-var FRAME_REFRESH_MS = 100;
+var FRAME_REFRESH_MS = 500;
 
 var SCREENS = [
 	{ id: 1, title: _('屏幕 1 - 网络状态界面') },
@@ -143,24 +143,38 @@ return view.extend({
 		image = this.sourceImageData;
 		out = image.data;
 
-		for (y = 0; y < height; y++) {
-			for (x = 0; x < width; x++) {
-				offset = y * stride + x * bytesPerPixel;
-				value = (y * width + x) * 4;
-
-				if (bpp === 16) {
-					var rgb565 = bytes[offset] | (bytes[offset + 1] << 8);
-					out[value] = Math.round(((rgb565 >> 11) & 0x1f) * 255 / 31);
-					out[value + 1] = Math.round(((rgb565 >> 5) & 0x3f) * 255 / 63);
-					out[value + 2] = Math.round((rgb565 & 0x1f) * 255 / 31);
-				} else {
+		if (bpp === 16) {
+			if (!this.rgb565Lut) {
+				var lut = new Uint32Array(65536);
+				for (var c = 0; c < 65536; c++) {
+					var r = (((c >> 11) & 0x1f) * 255 + 15) / 31 | 0;
+					var g = (((c >> 5) & 0x3f) * 255 + 31) / 63 | 0;
+					var b = ((c & 0x1f) * 255 + 15) / 31 | 0;
+					lut[c] = (255 << 24) | (b << 16) | (g << 8) | r;
+				}
+				this.rgb565Lut = lut;
+			}
+			var out32 = new Uint32Array(out.buffer);
+			var lutRef = this.rgb565Lut;
+			for (y = 0; y < height; y++) {
+				var rowOff = y * stride;
+				var outRow = y * width;
+				for (x = 0; x < width; x++) {
+					offset = rowOff + (x << 1);
+					out32[outRow + x] = lutRef[bytes[offset] | (bytes[offset + 1] << 8)];
+				}
+			}
+		} else {
+			for (y = 0; y < height; y++) {
+				for (x = 0; x < width; x++) {
+					offset = y * stride + x * bytesPerPixel;
+					value = (y * width + x) * 4;
 					/* Linux framebuffer 24/32-bit layouts on this target are BGR(A). */
 					out[value] = bytes[offset + 2];
 					out[value + 1] = bytes[offset + 1];
 					out[value + 2] = bytes[offset];
+					out[value + 3] = 255;
 				}
-
-				out[value + 3] = 255;
 			}
 		}
 
@@ -234,6 +248,10 @@ return view.extend({
 		}
 
 		if (removeVisibilityHandler) {
+			if (this.toastTimer) {
+				window.clearTimeout(this.toastTimer);
+				this.toastTimer = null;
+			}
 			if (this.frameVisibilityHandler) {
 				document.removeEventListener('visibilitychange', this.frameVisibilityHandler);
 				this.frameVisibilityHandler = null;
@@ -289,7 +307,7 @@ return view.extend({
 		if (!this.state || !this.state.enabled)
 			return _('显示已关闭');
 
-		return SCREENS[this.state.screen - 1].title;
+		return (SCREENS[this.state.screen - 1] || SCREENS[0]).title;
 	},
 
 	clamp: function(value, min, max) {
@@ -654,7 +672,7 @@ return view.extend({
 		this.state.screen = selected;
 
 		/* Click fires on button release. Update the selected state immediately and
-		 * keep the existing canvas visible while the 100 ms live loop observes the
+		 * keep the existing canvas visible while the 500 ms live loop observes the
 		 * first frame from the newly started display process. */
 		this.updateScreenDom();
 
@@ -662,14 +680,24 @@ return view.extend({
 		 * the old split-request state where hardware changed but UCI stayed at 1.
 		 * Do not queue behind a previous global sync: each release starts its screen
 		 * now, while stale replies are ignored through frameGeneration. */
-		operation = this.runHelper([ 'screen-persist', String(selected) ]);
+		operation = Promise.all([
+			(this.persistQueue || Promise.resolve()).catch(function() {}),
+			(this.featureQueue || Promise.resolve()).catch(function() {})
+		]).then(function() {
+			if (generation !== self.frameGeneration)
+				return null;
+			return self.runHelper([ 'screen-persist', String(selected) ]);
+		});
+		this.persistQueue = operation.catch(function() {});
 
 		/* Start capturing now instead of waiting for commit + sync to return. An
 		 * in-flight older capture is rejected by its generation check and the next
-		 * 100 ms tick picks up the new framebuffer automatically. */
+		 * 500 ms tick picks up the new framebuffer automatically. */
 		this.captureFramebuffer();
 
 		return operation.then(function(result) {
+			if (!result || generation !== self.frameGeneration)
+				return;
 			if (parseInt(result.screen, 10) !== selected)
 				throw new Error(_('Screen persistence verification failed'));
 

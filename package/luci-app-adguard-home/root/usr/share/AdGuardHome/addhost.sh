@@ -16,7 +16,7 @@ checkmd5() {
 strip_managed_block() {
 	[ -f /etc/hosts ] || return 0
 	local outtmp
-	outtmp=$(mktemp /tmp/hosts_clean.XXXXXX) || return 1
+	outtmp=$(mktemp /etc/hosts.clean.XXXXXX 2>/dev/null) || outtmp=$(mktemp /tmp/hosts_clean.XXXXXX) || return 1
 	awk '
 		$0 == "#programaddstart" {
 			start_seen = 1
@@ -38,7 +38,7 @@ strip_managed_block() {
 				for (i = 1; i <= buf_n; i++) print buf[i]
 			}
 		}
-	' /etc/hosts > "$outtmp" && cat "$outtmp" > /etc/hosts
+	' /etc/hosts > "$outtmp" && chmod 644 "$outtmp" 2>/dev/null && mv -f "$outtmp" /etc/hosts
 	local rc=$?
 	rm -f "$outtmp"
 	return $rc
@@ -51,22 +51,35 @@ if [ "$1" = "del" ]; then
 fi
 
 tmpfile=$(mktemp /tmp/tmphost.XXXXXX) || exit 1
-trap 'rm -f "$tmpfile"' EXIT INT TERM
+newfile=$(mktemp /etc/hosts.new.XXXXXX 2>/dev/null) || newfile=$(mktemp /tmp/hosts_new.XXXXXX) || { rm -f "$tmpfile"; exit 1; }
+trap 'rm -f "$tmpfile" "$newfile"' EXIT INT TERM
 
 /usr/bin/awk -v out="$tmpfile" 'BEGIN{
+count = 0
 while ((getline < "/tmp/dhcp.leases") > 0)
 {
-    if ($4 != "" && $4 != "*") a[$2]=$4;
+    if ($4 != "" && $4 != "*" && $2 ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/) a[tolower($2)]=$4;
 }
-while (("ip -6 neighbor show | grep -v fe80" | getline) > 0)
+while (("ip -6 neighbor show" | getline) > 0)
 {
-    if (a[$5] && a[$5] != "*") { print $1" "a[$5] > out; }
+    ip = $1
+    mac = tolower($5)
+    if (ip ~ /^fe80:/i || ip !~ /^[0-9a-fA-F:]+$/) continue
+    if (mac ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/ && a[mac] && a[mac] != "*") {
+        print ip " " a[mac] > out
+        count++
+    }
 }
-print "#programaddend" > out;
 }'
 
 strip_managed_block || exit 1
-echo "#programaddstart" >> /etc/hosts
-cat "$tmpfile" >> /etc/hosts
+if [ -s "$tmpfile" ]; then
+	{
+		[ -f /etc/hosts ] && cat /etc/hosts
+		echo "#programaddstart"
+		cat "$tmpfile"
+		echo "#programaddend"
+	} > "$newfile" && chmod 644 "$newfile" 2>/dev/null && mv -f "$newfile" /etc/hosts || exit 1
+fi
 
 checkmd5 "$2"

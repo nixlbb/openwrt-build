@@ -1,6 +1,6 @@
 'use strict';
 
-import { chmod, lsdir, lstat, mkdir, popen, readfile, stat, unlink, writefile } from 'fs';
+import { chmod, lsdir, lstat, mkdir, open, popen, readfile, stat, unlink, writefile } from 'fs';
 
 const BASE_DIR = '/tmp/apkinstaller';
 const STATE_DIR = '/tmp/apkinstaller-state';
@@ -42,7 +42,7 @@ function is_running() {
 		unlink(PID_FILE);
 		return false;
 	}
-	let cmdline = readfile('/proc/' + pid_str + '/cmdline') ?? '';
+	let cmdline = replace(readfile('/proc/' + pid_str + '/cmdline') ?? '', /\x00/g, ' ');
 	if (cmdline !== '' && index(cmdline, 'apk') < 0 && index(cmdline, 'run_install.sh') < 0) {
 		unlink(PID_FILE);
 		return false;
@@ -107,7 +107,7 @@ const methods = {
 			unlink(RC_FILE);
 			let header = sprintf('[%s] 执行命令: %s\n', now, cmd);
 			if (writefile(LOG_FILE, header) == null)
-				return { code: 1, error: '写入安装日志失败，请检查 /tmp/apkinstaller 目录权限。' };
+				return { code: 1, error: '写入安装日志失败，请检查 /tmp/apkinstaller-state 目录权限。' };
 
 			let script = sprintf(
 				"#!/bin/sh\n" +
@@ -165,11 +165,22 @@ const methods = {
 	get_log: {
 		call: function() {
 			ensure_dir();
-			let log = readfile(LOG_FILE) ?? '';
+			let log = '';
 			let truncated = false;
-			if (length(log) > MAX_LOG_BYTES) {
-				log = '...（日志超过 200KB，仅显示末尾内容）...\n' + substr(log, length(log) - MAX_LOG_BYTES);
-				truncated = true;
+			let lst = stat(LOG_FILE);
+			if (lst && (lst.size || 0) > 0) {
+				let fsz = lst.size || 0;
+				if (fsz > MAX_LOG_BYTES) {
+					let fp = open(LOG_FILE, 'r');
+					if (fp) {
+						fp.seek(fsz - MAX_LOG_BYTES, 0);
+						log = '...（日志超过 200KB，仅显示末尾内容）...\n' + (fp.read(MAX_LOG_BYTES) ?? '');
+						fp.close();
+						truncated = true;
+					}
+				} else {
+					log = readfile(LOG_FILE) ?? '';
+				}
 			}
 			let running = is_running();
 			let rc = null;

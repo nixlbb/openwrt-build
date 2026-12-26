@@ -201,6 +201,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'allow_legacy_protocols', '允许旧版协议 (官方选项)');
 		o.default = '0';
+		o.description = '注意：若上方「最低 SMB 协议版本」设为 SMB2 或 SMB3，受控配置块中的 server min protocol 会覆盖此选项。如需兼容 SMB1/NT1，请将上方版本选为 NT1。';
 
 		o = s.option(form.Flag, 'hide_dot_files', '隐藏以点 (.) 开头的隐藏文件');
 		o.default = '0';
@@ -222,7 +223,7 @@ return view.extend({
 			if (n > 0 && n < 128) return '为防止 smbd 因虚拟内存不足无法运行，请填 0（不限制）或不小于 128 MB。';
 			return true;
 		};
-		o.description = '限制单个 smbd 进程的最大虚拟内存（填 0 表示不限制，建议不小于 128 MB）。保存并应用时会联动设置 smb.conf 中的 max stat cache size（512–8192 KB）；若系统已安装 prlimit，则同时为运行中的 smbd 进程应用 RLIMIT_AS 硬限制。';
+		o.description = '用于联动计算 smb.conf 中的 max stat cache size（512–8192 KB，填 0 表示不限制，建议 128–2048 MB）。为避免 RLIMIT_AS 导致 smbd 因 mmap/fork 失败崩溃且重启失效，不再对进程施加虚拟内存硬限制。';
 
 		o = s.option(form.ListValue, 'auto_restart_cron', '定时自动重启 Samba4');
 		o.value('', '关闭（默认）');

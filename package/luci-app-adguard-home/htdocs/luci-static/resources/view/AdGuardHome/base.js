@@ -309,16 +309,22 @@ var ChpassValue = form.Value.extend({
 				return;
 			}
 
+			var origText = b.textContent;
 			b.disabled = true;
-			try {
-				lv.value = window.TwinBcrypt.hashSync(lv.value);
-				lv.dispatchEvent(new Event('change', { bubbles: true }));
-				b.style.display = 'none';
-			}
-			catch (err) {
-				b.disabled = false;
-				ui.addNotification(null, E('p', '密码计算失败：' + (err && err.message ? err.message : String(err))), 'error');
-			}
+			b.textContent = '计算中…';
+			window.setTimeout(function() {
+				try {
+					lv.value = window.TwinBcrypt.hashSync(lv.value);
+					lv.dispatchEvent(new Event('change', { bubbles: true }));
+					b.textContent = origText;
+					b.style.display = 'none';
+				}
+				catch (err) {
+					b.textContent = origText;
+					b.disabled = false;
+					ui.addNotification(null, E('p', '密码计算失败：' + (err && err.message ? err.message : String(err))), 'error');
+				}
+			}, 20);
 		});
 
 		input.addEventListener('input', function(ev) {
@@ -431,7 +437,14 @@ return view.extend({
 			]);
 		}
 
+		var observers = [];
 		function updateStatus() {
+			if (!document.body.contains(statusP)) {
+				poll.remove(updateStatus);
+				observers.forEach(function(ob) { try { ob.disconnect(); } catch (e) {} });
+				observers = [];
+				return Promise.resolve();
+			}
 			return common.isRunning().then(function(running) {
 				if (!running)
 					return buildStatus(false, false);
@@ -448,17 +461,16 @@ return view.extend({
 
 		poll.add(updateStatus, 2);
 
-		/* 保存并应用后立即刷新一次状态，避免重绘时重复挂载监听器 */
+		/* 使用 LuCI 原生 uci-applied 事件刷新状态，兼容多语言且避免重复挂载 */
 		window.__aghUpdateStatus = updateStatus;
 		if (!window.__aghSaveListenerBound) {
 			window.__aghSaveListenerBound = true;
-			document.addEventListener('click', function(ev) {
-				var el = ev.target && ev.target.closest ? ev.target.closest('li, button, a') : null;
-				if (el && /保存并应用/.test(el.textContent || '') && typeof window.__aghUpdateStatus === 'function') {
+			document.addEventListener('uci-applied', function() {
+				if (typeof window.__aghUpdateStatus === 'function') {
 					window.setTimeout(window.__aghUpdateStatus, 1200);
 					window.setTimeout(window.__aghUpdateStatus, 4000);
 				}
-			}, true);
+			});
 		}
 
 		/* ---- 状态横幅（作为表单 section，重新渲染时不会丢） ---- */
@@ -637,8 +649,9 @@ return view.extend({
 					});
 				};
 				dd.addEventListener('click', function() { window.setTimeout(clean, 0); });
-				new MutationObserver(function() { window.setTimeout(clean, 0); })
-					.observe(dd, { childList: true, subtree: true });
+				var ob = new MutationObserver(function() { window.setTimeout(clean, 0); });
+				ob.observe(dd, { childList: true, subtree: true });
+				observers.push(ob);
 				clean();
 			});
 

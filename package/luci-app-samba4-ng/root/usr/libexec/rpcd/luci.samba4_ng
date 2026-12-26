@@ -37,7 +37,7 @@ cmd_backup_config() {
 }
 
 sanitize_share_vfs_objects() {
-	[ -f /usr/lib/samba/vfs/io_uring.so ] || return 0
+	{ [ -f /usr/lib/samba/vfs/io_uring.so ] || [ -f /usr/lib64/samba/vfs/io_uring.so ]; } || return 0
 	local sids sid cur cleaned changed tok
 	sids="$(uci show samba4 2>/dev/null | sed -n 's/^samba4\.\([^.=]*\)=sambashare$/\1/p')"
 	[ -n "$sids" ] || return 0
@@ -76,13 +76,31 @@ cmd_restore_config() {
 		json_err "备份格式校验失败：未包含有效的 config samba 配置段"
 		return
 	fi
-	mkdir -p /etc/samba 2>/dev/null || true
-	[ -f /etc/config/samba4 ] && cp -f /etc/config/samba4 /etc/samba/samba4.bak 2>/dev/null || true
 	tmp_u="$(mktemp /tmp/smbng_restore.XXXXXX 2>/dev/null || echo "/tmp/smbng_restore.$$")"
-	trap 'rm -f "$tmp_u"' EXIT
+	tmp_udir="$(mktemp -d /tmp/smbng_restore_dir.XXXXXX 2>/dev/null || echo "/tmp/smbng_restore_dir.$$")"
+	trap 'rm -rf "$tmp_u" "$tmp_udir"' EXIT
+	mkdir -p "$tmp_udir" 2>/dev/null || true
 	printf '%s\n' "$uci_text" > "$tmp_u"
 	chmod 0644 "$tmp_u" 2>/dev/null || true
-	if [ ! -s "$tmp_u" ] || ! mv "$tmp_u" /etc/config/samba4; then
+	if [ ! -s "$tmp_u" ]; then
+		rm -rf "$tmp_u" "$tmp_udir"
+		trap - EXIT
+		json_err "写入临时备份文件失败"
+		return
+	fi
+	if command -v uci >/dev/null 2>&1; then
+		cp -f "$tmp_u" "${tmp_udir}/samba4" 2>/dev/null || true
+		if ! uci -c "$tmp_udir" show samba4 >/dev/null 2>&1; then
+			rm -rf "$tmp_u" "$tmp_udir"
+			trap - EXIT
+			json_err "备份格式校验失败：UCI 语法不合法，未覆盖当前配置"
+			return
+		fi
+	fi
+	rm -rf "$tmp_udir"
+	mkdir -p /etc/samba 2>/dev/null || true
+	[ -f /etc/config/samba4 ] && cp -f /etc/config/samba4 /etc/samba/samba4.bak 2>/dev/null || true
+	if ! mv "$tmp_u" /etc/config/samba4; then
 		rm -f "$tmp_u"
 		trap - EXIT
 		json_err "写入 /etc/config/samba4 失败"
@@ -95,7 +113,13 @@ cmd_restore_config() {
 	apply_err="$(printf '%s' "$apply_res" | jsonfilter -e '@.error' 2>/dev/null || echo '')"
 	apply_warn="$(printf '%s' "$apply_res" | jsonfilter -e '@.warnings' 2>/dev/null || echo '')"
 	if [ "$apply_ok" = "false" ] || [ "$apply_ok" = "0" ]; then
-		json_err "已恢复 /etc/config/samba4，但应用失败：${apply_err:-请检查日志}"
+		if [ -f /etc/samba/samba4.bak ]; then
+			cp -f /etc/samba/samba4.bak /etc/config/samba4 2>/dev/null || true
+			[ -x /etc/init.d/samba4 ] && /etc/init.d/samba4 restart >/dev/null 2>&1 || true
+			json_err "应用新配置失败，已自动回滚至原配置：${apply_err:-请检查日志}"
+		else
+			json_err "已恢复 /etc/config/samba4，但应用失败：${apply_err:-请检查日志}"
+		fi
 		return
 	fi
 	if [ -n "$apply_warn" ]; then
@@ -125,16 +149,25 @@ config samba
 SMBNG_DEF_EOF
 	if [ -f "$TEMPLATE_FILE" ] && grep -q "$BLOCK_BEGIN" "$TEMPLATE_FILE" 2>/dev/null; then
 		tmp_rt="${TEMPLATE_FILE}.reset.$$"
-		awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+		if awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
 			$0 == b { skip=1; next }
 			$0 == e { skip=0; next }
 			!skip { print }
-		' "$TEMPLATE_FILE" > "$tmp_rt" && [ -s "$tmp_rt" ] && chmod 0644 "$tmp_rt" && mv "$tmp_rt" "$TEMPLATE_FILE" || rm -f "$tmp_rt"
+		' "$TEMPLATE_FILE" > "$tmp_rt"; then
+			[ -s "$tmp_rt" ] || printf '[global]\n' > "$tmp_rt"
+			chmod 0644 "$tmp_rt" && mv "$tmp_rt" "$TEMPLATE_FILE" || rm -f "$tmp_rt"
+		else
+			rm -f "$tmp_rt"
+		fi
 	fi
-	if [ -f "$CRON_FILE" ]; then
+	if [ -f "$CRON_FILE" ] && grep -q "$CRON_TAG" "$CRON_FILE" 2>/dev/null; then
 		tmp_cr="$(mktemp /tmp/smbng_cron_rst.XXXXXX 2>/dev/null || echo "/tmp/smbng_cron_rst.$$")"
-		awk -v tag="$CRON_TAG" 'index($0, tag) == 0 { print }' "$CRON_FILE" > "$tmp_cr" 2>/dev/null && chmod 0600 "$tmp_cr" && mv "$tmp_cr" "$CRON_FILE" 2>/dev/null || rm -f "$tmp_cr"
-		[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+		if awk -v tag="$CRON_TAG" 'index($0, tag) == 0 { print }' "$CRON_FILE" > "$tmp_cr" 2>/dev/null; then
+			chmod 0600 "$tmp_cr" && mv "$tmp_cr" "$CRON_FILE" 2>/dev/null || rm -f "$tmp_cr"
+			[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+		else
+			rm -f "$tmp_cr"
+		fi
 	fi
 	if [ -x /etc/init.d/samba4 ]; then
 		if ! /etc/init.d/samba4 restart >/dev/null 2>&1; then
@@ -191,6 +224,22 @@ cmd_clean_recycle() {
 	target="$(normalize_path "$raw_path")" || { json_err "路径格式不合法"; return; }
 	if ! is_allowed_mount_path "$target"; then
 		json_err "安全保护：禁止清理系统目录"
+		return
+	fi
+	matched_share=0
+	if command -v uci >/dev/null 2>&1; then
+		for _sec in $(uci show samba4 2>/dev/null | awk -F'[.=]' '$1=="samba4" && $3=="sambashare" { print $2 }'); do
+			_sp="$(uci -q get "samba4.${_sec}.path" 2>/dev/null || true)"
+			[ -n "$_sp" ] || continue
+			_np="$(normalize_path "$_sp" 2>/dev/null || true)"
+			if [ -n "$_np" ] && [ "$_np" = "$target" ]; then
+				matched_share=1
+				break
+			fi
+		done
+	fi
+	if [ "$matched_share" -ne 1 ]; then
+		json_err "安全保护：目标路径不是已配置的 Samba 共享目录，拒绝清理"
 		return
 	fi
 	rdir="${target%/}/recycle"
@@ -744,37 +793,113 @@ cmd_get_sessions() {
 	if command -v smbstatus >/dev/null 2>&1; then
 		has_smbstatus=1
 		source="smbstatus"
+		tmp_j="$(mktemp /tmp/smbng_sess_j.XXXXXX 2>/dev/null || echo "/tmp/smbng_sess_j.$$")"
 		tmp_s="$(mktemp /tmp/smbng_sessions.XXXXXX 2>/dev/null || echo "/tmp/smbng_sessions.$$")"
 		tmp_sh="$(mktemp /tmp/smbng_shares.XXXXXX 2>/dev/null || echo "/tmp/smbng_shares.$$")"
-		trap 'rm -f "$tmp_s" "$tmp_sh"' EXIT
-		cfg_arg="$(smbstatus_conf_arg)"
+		trap 'rm -f "$tmp_j" "$tmp_s" "$tmp_sh"' EXIT
+		cfg_arg="$(smb_conf_arg)"
+		used_json=0
+		# 优先尝试 smbstatus -j（JSON 结构化输出，彻底避免空格列错位）
 		# shellcheck disable=SC2086
-		smbstatus $cfg_arg -S 2>/dev/null > "$tmp_sh" || true
-		# 宽松匹配：兼容 Samba 4.21/4.22 各种分隔线及 Machine 带 (ipv4:...) 后缀的格式
-		# shellcheck disable=SC2086
-		smbstatus $cfg_arg -p 2>/dev/null | awk '
-			$1 ~ /^[0-9]+$/ && NF >= 4 {
-				if ($2 == "Username" || $2 == "pid") next
-				proto = $5
-				if (proto ~ /^\(ipv/ && NF >= 6) proto = $6
-				print $1 "	" $2 "	" $3 "	" $4 "	" proto
-			}
-		' > "$tmp_s"
-		# 若 -p 无结果，尝试 -b（部分版本格式差异）
-		if [ ! -s "$tmp_s" ]; then
+		if smbstatus $cfg_arg -j > "$tmp_j" 2>/dev/null && [ -s "$tmp_j" ]; then
+			if grep -q '"sessions"' "$tmp_j" 2>/dev/null; then
+				used_json=1
+				source="smbstatus_json"
+				(
+					json_cleanup
+					json_load_file "$tmp_j" >/dev/null 2>&1 || exit 1
+					# 先收集 tcons（共享映射）
+					if json_is_a tcons object; then
+						json_select tcons
+						json_get_keys tkeys
+						for tk in $tkeys; do
+							tsvc=""
+							tpid=""
+							json_select "$tk"
+							json_get_var tsvc service
+							if json_is_a server_id object; then
+								json_select server_id
+								json_get_var tpid pid
+								json_select ..
+							fi
+							json_select ..
+							tsvc="$(printf '%s' "$tsvc" | tr '\t\r\n' '   ')"
+							[ -n "$tpid" ] && [ -n "$tsvc" ] && printf '%s\t%s\n' "$tsvc" "$tpid"
+						done > "$tmp_sh"
+						json_select ..
+					fi
+					# 再解析 sessions
+					if json_is_a sessions object; then
+						json_select sessions
+						json_get_keys skeys
+						for sk in $skeys; do
+							suser=""
+							sgrp=""
+							smach=""
+							shost=""
+							sproto=""
+							spid=""
+							json_select "$sk"
+							json_get_var suser username
+							json_get_var sgrp groupname
+							json_get_var smach remote_machine
+							json_get_var shost hostname
+							json_get_var sproto session_dialect
+							if json_is_a server_id object; then
+								json_select server_id
+								json_get_var spid pid
+								json_select ..
+							fi
+							json_select ..
+							[ -n "$spid" ] || continue
+							[ -n "$smach" ] || smach="$shost"
+							# 清洗可能干扰 TSV 分隔的控制字符
+							suser="$(printf '%s' "$suser" | tr '\t\r\n' '   ')"
+							sgrp="$(printf '%s' "$sgrp" | tr '\t\r\n' '   ')"
+							smach="$(printf '%s' "$smach" | tr '\t\r\n' '   ')"
+							sproto="$(printf '%s' "$sproto" | tr '\t\r\n' '   ')"
+							printf '%s\t%s\t%s\t%s\t%s\n' "$spid" "$suser" "$sgrp" "$smach" "$sproto"
+						done > "$tmp_s"
+						json_select ..
+					fi
+				) || used_json=0
+			fi
+		fi
+		# 若不支持 -j 或解析失败，回退至文本解析
+		if [ "$used_json" -eq 0 ]; then
+			source="smbstatus"
+			: > "$tmp_sh"
+			: > "$tmp_s"
 			# shellcheck disable=SC2086
-			smbstatus $cfg_arg -b 2>/dev/null | awk '
+			smbstatus $cfg_arg -S 2>/dev/null > "$tmp_sh" || true
+			# shellcheck disable=SC2086
+			smbstatus $cfg_arg -p 2>/dev/null | awk '
 				$1 ~ /^[0-9]+$/ && NF >= 4 {
 					if ($2 == "Username" || $2 == "pid") next
 					proto = $5
 					if (proto ~ /^\(ipv/ && NF >= 6) proto = $6
-					print $1 "	" $2 "	" $3 "	" $4 "	" proto
+					print $1 "\t" $2 "\t" $3 "\t" $4 "\t" proto
 				}
 			' > "$tmp_s"
+			if [ ! -s "$tmp_s" ]; then
+				# shellcheck disable=SC2086
+				smbstatus $cfg_arg -b 2>/dev/null | awk '
+					$1 ~ /^[0-9]+$/ && NF >= 4 {
+						if ($2 == "Username" || $2 == "pid") next
+						proto = $5
+						if (proto ~ /^\(ipv/ && NF >= 6) proto = $6
+						print $1 "\t" $2 "\t" $3 "\t" $4 "\t" proto
+					}
+				' > "$tmp_s"
+			fi
 		fi
-		while IFS="$(printf '	')" read -r pid user grp machine proto; do
+		while IFS="$(printf '\t')" read -r pid user grp machine proto; do
 			[ -n "$pid" ] || continue
-			share_info="$(awk -v p="$pid" 'NF>=2 && $2==p && !seen[$1]++ {print $1}' "$tmp_sh" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+			if [ "$used_json" -eq 1 ]; then
+				share_info="$(awk -F'\t' -v p="$pid" 'NF>=2 && $2==p && !seen[$1]++ {print $1}' "$tmp_sh" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+			else
+				share_info="$(awk -v p="$pid" 'NF>=2 && $2==p && !seen[$1]++ {print $1}' "$tmp_sh" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+			fi
 			json_add_object ""
 			json_add_string pid "$pid"
 			json_add_string user "$user"
@@ -785,7 +910,7 @@ cmd_get_sessions() {
 			json_close_object
 			count=$((count + 1))
 		done < "$tmp_s"
-		rm -f "$tmp_s" "$tmp_sh"
+		rm -f "$tmp_j" "$tmp_s" "$tmp_sh"
 		trap - EXIT
 	fi
 
@@ -856,11 +981,7 @@ cmd_get_sessions() {
 				[ -n "$addr" ] || continue
 				json_add_object ""
 				json_add_string pid "-"
-				if [ "$has_smbstatus" -eq 1 ]; then
-					json_add_string user "（未获取到会话详情）"
-				else
-					json_add_string user "（需安装 smbstatus）"
-				fi
+				json_add_string user "（需安装 smbstatus）"
 				json_add_string group "-"
 				json_add_string machine "$addr"
 				json_add_string protocol "$proto"
@@ -901,17 +1022,10 @@ cmd_kick_session() {
 		json_err "安全保护：禁止断开 smbd 主进程（PID $pid）"
 		return
 	fi
-	proc_comm=""
-	[ -r "/proc/$pid/comm" ] && read -r proc_comm < "/proc/$pid/comm" 2>/dev/null || true
-	proc_arg0="$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | head -n1)"
-	proc_base="${proc_arg0##*/}"
-	case "$proc_comm:$proc_base" in
-		smbd*:smbd|smbd*:smbd\ *|smbd*:smbd\[*) ;;
-		*)
-			json_err "安全保护：PID $pid 不是 smbd 会话进程"
-			return
-			;;
-	esac
+	if ! tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'smbd'; then
+		json_err "安全保护：PID $pid 不是 smbd 会话进程"
+		return
+	fi
 	if ! kill -15 "$pid" 2>/dev/null && ! kill -9 "$pid" 2>/dev/null; then
 		json_err "断开会话 PID $pid 失败（权限不足或进程无法终止）"
 		return
@@ -1062,15 +1176,11 @@ remove_user_from_file() {
 append_line_safe() {
 	f="$1"
 	line="$2"
-	case "$f" in
-		/etc/passwd|/etc/shadow|/etc/group) ;;
-		*) return 1 ;;
-	esac
 	[ -f "$f" ] || return 1
 	[ -n "$line" ] || return 1
-	# 使用纯 awk + ENVIRON 逐行拷贝并在末尾追加新行，避免 awk -v 解析反斜杠转义及末尾无换行粘连
+	# 使用纯 awk 逐行拷贝并在末尾追加新行（无需 od / tail -c），确保文件末尾无换行也不会粘连
 	tmp_ap="${f}.smbng.$$"
-	if ! SMBNG_LINE="$line" awk '{ print } END { print ENVIRON["SMBNG_LINE"] }' "$f" > "$tmp_ap" 2>/dev/null; then
+	if ! awk -v newln="$line" '{ print } END { print newln }' "$f" > "$tmp_ap" 2>/dev/null; then
 		rm -f "$tmp_ap"
 		return 1
 	fi
@@ -1168,14 +1278,6 @@ smb_conf_arg() {
 	fi
 }
 
-smbstatus_conf_arg() {
-	if [ -f /var/etc/smb.conf ]; then
-		printf '%s' "-s /var/etc/smb.conf"
-	else
-		printf '%s' ""
-	fi
-}
-
 cmd_list_users() {
 	json_init
 	json_add_array users
@@ -1248,12 +1350,6 @@ cmd_add_user() {
 		json_err "密码不能为空"
 		return
 	fi
-	case "$pass" in
-		*"$(printf '\r')"*|*"$(printf '\n')"*)
-			json_err "密码不能包含换行符"
-			return
-			;;
-	esac
 	if is_protected_user "$user"; then
 		json_err "安全保护：禁止通过新增接口创建或覆盖系统账号 $user"
 		return
@@ -1265,6 +1361,18 @@ cmd_add_user() {
 	created_sys=0
 	if ! user_in_file "$user" /etc/passwd; then
 		created_sys=1
+	else
+		_pline="$(get_user_line "$user")"
+		_puid="$(printf '%s' "$_pline" | awk -F: '{print $3}')"
+		_phome="$(printf '%s' "$_pline" | awk -F: '{print $6}')"
+		_pshell="$(printf '%s' "$_pline" | awk -F: '{print $7}')"
+		case "$_puid" in
+			''|*[!0-9]*) _puid=-1 ;;
+		esac
+		if [ "$_puid" -lt 1000 ] || [ "$_puid" -ge 60000 ] || [ "$_phome" != "/nonexistent" ] || { [ "$_pshell" != "/bin/false" ] && [ "$_pshell" != "/sbin/nologin" ]; }; then
+			json_err "安全保护：系统已存在账号 $user，禁止通过新建接口覆盖其 Samba 密码"
+			return
+		fi
 	fi
 	if ! ensure_sys_user "$user" "$comment"; then
 		json_err "创建关联系统账号失败"
@@ -1382,16 +1490,23 @@ cmd_set_password() {
 		json_err "安全保护：禁止修改系统账号 $user 的 Samba 密码"
 		return
 	fi
+	if [ "$user" != "root" ] && user_in_file "$user" /etc/passwd; then
+		_pline="$(get_user_line "$user")"
+		_puid="$(printf '%s' "$_pline" | awk -F: '{print $3}')"
+		_phome="$(printf '%s' "$_pline" | awk -F: '{print $6}')"
+		_pshell="$(printf '%s' "$_pline" | awk -F: '{print $7}')"
+		case "$_puid" in
+			''|*[!0-9]*) _puid=-1 ;;
+		esac
+		if [ "$_puid" -lt 1000 ] || [ "$_puid" -ge 60000 ] || [ "$_phome" != "/nonexistent" ] || { [ "$_pshell" != "/bin/false" ] && [ "$_pshell" != "/sbin/nologin" ]; }; then
+			json_err "安全保护：系统账号 $user 非本插件创建的共享账号，禁止通过此接口修改或绑定 Samba 密码"
+			return
+		fi
+	fi
 	if [ -z "$pass" ]; then
 		json_err "密码不能为空"
 		return
 	fi
-	case "$pass" in
-		*"$(printf '\r')"*|*"$(printf '\n')"*)
-			json_err "密码不能包含换行符"
-			return
-			;;
-	esac
 	if ! command -v smbpasswd >/dev/null 2>&1; then
 		json_err "未找到 smbpasswd 命令，请确认已安装 samba4-server"
 		return
@@ -1456,7 +1571,7 @@ cmd_list_mounts() {
 				esac
 				is_forbidden_path "$mp" && continue
 				case "$fstype" in
-					squashfs|tmpfs|devtmpfs|proc|sysfs|overlay|jffs2|ubifs) continue ;;
+					squashfs|tmpfs|devtmpfs|proc|sysfs|jffs2|ubifs) continue ;;
 				esac
 				;;
 		esac
@@ -1636,6 +1751,10 @@ cmd_apply_settings() {
 		warnings="${warnings}最大内存限制低于 128 MB，已自动按 128 MB 应用；"
 		max_mem_mb=128
 	fi
+	if [ "$max_mem_mb" -gt 2048 ]; then
+		warnings="${warnings}最大内存限制超过 2048 MB，已按 2048 MB 计算缓存上限；"
+		max_mem_mb=2048
+	fi
 	cron_restart="$(uci -q get samba4.@samba[0].auto_restart_cron || true)"
 
 	vfs_dir="/usr/lib/samba/vfs"
@@ -1754,7 +1873,7 @@ cmd_apply_settings() {
 		$0 == b { skip = 1; next }
 		$0 == e { skip = 0; next }
 		skip { next }
-		/^[ \t]*\[global\][ \t]*$/ {
+		tolower($0) ~ /^[ \t]*\[global\][ \t]*$/ {
 			has_global = 1
 			in_global = 1
 			print
@@ -1796,6 +1915,8 @@ cmd_apply_settings() {
 	rm -f "$tmp_blk"
 
 	chmod 0644 "$tmp_tpl" 2>/dev/null || true
+	tpl_bak="${TEMPLATE_FILE}.bak"
+	[ -f "$TEMPLATE_FILE" ] && cp -f "$TEMPLATE_FILE" "$tpl_bak" 2>/dev/null || true
 	if [ ! -s "$tmp_tpl" ] || ! mv "$tmp_tpl" "$TEMPLATE_FILE"; then
 		rm -f "$tmp_tpl"
 		trap - EXIT
@@ -1811,43 +1932,54 @@ cmd_apply_settings() {
 		if ! /etc/init.d/samba4 restart >"$tmp_rst" 2>&1; then
 			restart_ok=0
 			restart_err="$(head -n 5 "$tmp_rst" 2>/dev/null)"
+		else
+			sleep 1
+			if ! pidof smbd >/dev/null 2>&1; then
+				restart_ok=0
+				restart_err="重启命令返回 0 但未检测到 smbd 进程运行（可能存在配置语法错误）"
+				if command -v testparm >/dev/null 2>&1; then
+					_tp_file="/var/etc/smb.conf"
+					[ -f "$_tp_file" ] || _tp_file="/etc/samba/smb.conf"
+					_tp_err="$(testparm -s "$_tp_file" >/dev/null 2>&1 || testparm -s "$_tp_file" 2>&1 | head -n 5)"
+					[ -n "$_tp_err" ] && restart_err="${restart_err}：${_tp_err}"
+				fi
+			fi
+		fi
+		if [ "$restart_ok" -eq 0 ] && [ -f "$tpl_bak" ]; then
+			cp -f "$tpl_bak" "$TEMPLATE_FILE" 2>/dev/null || true
+			/etc/init.d/samba4 restart >/dev/null 2>&1 || true
 		fi
 		rm -f "$tmp_rst"
 	fi
 
 	if [ "$restart_ok" -eq 1 ] && [ "$max_mem_mb" -gt 0 ]; then
-		if command -v prlimit >/dev/null 2>&1; then
-			limit_bytes=$((max_mem_mb * 1024 * 1024))
-			prlimit_fail=0
-			for spid in $(pidof smbd 2>/dev/null); do
-				prlimit --pid="$spid" --as="${limit_bytes}:${limit_bytes}" >/dev/null 2>&1 || prlimit_fail=$((prlimit_fail + 1))
-			done
-			if [ "$prlimit_fail" -gt 0 ]; then
-				warnings="${warnings}有 ${prlimit_fail} 个 smbd 进程施加 RLIMIT_AS 内存硬限制失败；"
-			fi
-		else
-			warnings="${warnings}系统未安装 prlimit，当前仅写入 max stat cache size（未对 smbd 施加 RLIMIT_AS 硬限制）；"
-		fi
+		warnings="${warnings}已根据 ${max_mem_mb} MB 设置 max stat cache size；为避免 RLIMIT_AS 导致 smbd 异常崩溃，已跳过对运行进程施加虚拟内存硬限制；"
 	fi
 
-	# 更新定时重启 cron
+	# 更新定时重启 cron（仅在内容实际变化时覆写并重启 cron）
 	mkdir -p /etc/crontabs 2>/dev/null || true
-	touch "$CRON_FILE" 2>/dev/null || true
-	if [ -w "$CRON_FILE" ]; then
-		tmp_cr="$(mktemp /tmp/smbng_cron.XXXXXX 2>/dev/null || echo "/tmp/smbng_cron.$$")"
-		awk -v tag="$CRON_TAG" 'index($0, tag) == 0 { print }' "$CRON_FILE" > "$tmp_cr" 2>/dev/null || : > "$tmp_cr"
-		case "$cron_restart" in
-			"") ;;
-			"0 4 * * *"|"0 4 * * 0"|"0 4 1 * *")
-				printf '%s /etc/init.d/samba4 restart %s\n' "$cron_restart" "$CRON_TAG" >> "$tmp_cr"
-				;;
-			*)
-				warnings="${warnings}定时重启规则不合法（${cron_restart}），已忽略；"
-				;;
-		esac
-		chmod 0600 "$tmp_cr" 2>/dev/null || true
-		mv "$tmp_cr" "$CRON_FILE" 2>/dev/null || rm -f "$tmp_cr"
-		[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+	if [ -f "$CRON_FILE" ] || [ -n "$cron_restart" ]; then
+		touch "$CRON_FILE" 2>/dev/null || true
+		if [ -w "$CRON_FILE" ]; then
+			tmp_cr="$(mktemp /tmp/smbng_cron.XXXXXX 2>/dev/null || echo "/tmp/smbng_cron.$$")"
+			awk -v tag="$CRON_TAG" 'index($0, tag) == 0 { print }' "$CRON_FILE" > "$tmp_cr" 2>/dev/null || : > "$tmp_cr"
+			case "$cron_restart" in
+				"") ;;
+				"0 4 * * *"|"0 4 * * 0"|"0 4 1 * *")
+					printf '%s /etc/init.d/samba4 restart %s\n' "$cron_restart" "$CRON_TAG" >> "$tmp_cr"
+					;;
+				*)
+					warnings="${warnings}定时重启规则不合法（${cron_restart}），已忽略；"
+					;;
+			esac
+			if cmp -s "$CRON_FILE" "$tmp_cr" 2>/dev/null; then
+				rm -f "$tmp_cr"
+			else
+				chmod 0600 "$tmp_cr" 2>/dev/null || true
+				mv "$tmp_cr" "$CRON_FILE" 2>/dev/null || rm -f "$tmp_cr"
+				[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+			fi
+		fi
 	fi
 	json_init
 	json_add_boolean ok "$restart_ok"
@@ -1855,7 +1987,7 @@ cmd_apply_settings() {
 	if [ "$restart_ok" -eq 1 ]; then
 		json_add_string message "配置已写入 [global] 段并重启 Samba4 服务"
 	else
-		json_add_string error "配置已写入模板，但重启 Samba4 失败: $restart_err"
+		json_add_string error "重启 Samba4 失败，已回滚 smb.conf.template 备份: $restart_err"
 	fi
 	json_dump
 }

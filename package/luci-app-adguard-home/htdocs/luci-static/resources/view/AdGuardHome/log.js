@@ -220,7 +220,12 @@ return view.extend({
 		}
 
 		/* 防止两路轮询（例如页面重复渲染）同时读同一段日志，导致内容翻倍 */
+		var pollFn = null;
 		function pollOnce() {
+			if (!document.body.contains(ta)) {
+				if (pollFn) poll.remove(pollFn);
+				return Promise.resolve();
+			}
 			if (reading)
 				return Promise.resolve();
 
@@ -236,7 +241,8 @@ return view.extend({
 			}, [ delBtn, dlBtn ]));
 			/* poll.add 会立刻触发一次，不要再单独调用 pollOnce()：
 			 * 两次并发读会让 logPos 还没来得及更新，日志被重复显示一遍。 */
-			poll.add(L.bind(pollOnce, this), 3);
+			pollFn = L.bind(pollOnce, this);
+			poll.add(pollFn, 3);
 		}
 		else {
 			ta.value = '请在设置里填写日志路径以启用日志';

@@ -126,7 +126,7 @@ Get_Ranked_GH_Proxies(){
 						;;
 				esac
 			else
-				if wget -q -T 8 --spider "$p" >/dev/null 2>&1; then
+				if wget -q -T 8 -O /dev/null "$p" >/dev/null 2>&1; then
 					printf "%s %s
 " "$attempt" "$p" >> "$alive_file"
 					ok_probe=1
@@ -365,7 +365,7 @@ UPX_Compress(){
 	fi
 	if ! which xz > /dev/null 2>&1; then
 		if command -v opkg >/dev/null 2>&1; then
-			opkg list 2>/dev/null | grep -q '^xz' || { opkg update >/dev/null 2>&1 && opkg install xz --force-depends; }
+			opkg list 2>/dev/null | grep -q '^xz' || { opkg update >/dev/null 2>&1 && opkg install xz; }
 		elif command -v apk >/dev/null 2>&1; then
 			apk add xz >/dev/null 2>&1
 		else
@@ -388,7 +388,20 @@ Update_Core(){
 	# 不使用 eval: 只替换两个已知占位符, 避免 update_url 里的 shell 元字符被执行
 	link=$(uci get AdGuardHome.AdGuardHome.update_url 2>/dev/null)
 	[ -z "${link}" ] && link="${core_download_url}"
-	link=$(echo "${link}" | sed "s#\${Cloud_Version}#${Cloud_Version}#g; s#\${Arch}#${Arch}#g")
+	link=$(awk -v s="${link}" -v cv="${Cloud_Version}" -v ar="${Arch}" '
+	function rep(str, old, new,    out, pos, l) {
+		out = ""; l = length(old)
+		while ((pos = index(str, old)) > 0) {
+			out = out substr(str, 1, pos - 1) new
+			str = substr(str, pos + l)
+		}
+		return out str
+	}
+	BEGIN {
+		s = rep(s, "${Cloud_Version}", cv)
+		s = rep(s, "${Arch}", ar)
+		print s
+	}')
 
 	rm -f /tmp/AdGuardHome_dl_src
 	if ! Try_Download "/tmp/AdGuardHome_Update/${link##*/}" "${link}" /tmp/AdGuardHome_dl_src; then
@@ -409,16 +422,16 @@ Update_Core(){
 	else
 		downloadbin="/tmp/AdGuardHome_Update/${link##*/}"
 	fi
-	chmod +x ${downloadbin}
-	printf '%b\n' "  解压完成，核心大小: $(awk 'BEGIN{printf "%.2fMB\n",'$((`ls -l $downloadbin | awk '{print $5}'`))'/1000000}')"
+	chmod +x "${downloadbin}"
+	printf '%b\n' "  解压完成，核心大小: $(awk 'BEGIN{printf "%.2fMB\n",'$((`ls -l "$downloadbin" | awk '{print $5}'`))'/1000000}')"
 	if [ "${upxflag}" != "off" ]; then
 		cp -f "$downloadbin" "${downloadbin}.orig" 2>/dev/null
 		UPX_Compress
 		printf '%b\n' "\n  使用 UPX 压缩，可能需要较长时间 ..."
-		/tmp/upx-${upx_latest_ver}-${Arch_upx}_linux/upx $upxflag $downloadbin > /dev/null 2>&1
+		/tmp/upx-${upx_latest_ver}-${Arch_upx}_linux/upx $upxflag "$downloadbin" > /dev/null 2>&1
 		if "$downloadbin" --version >/dev/null 2>&1; then
 			rm -f "${downloadbin}.orig"
-			printf '%b\n' "  压缩完成，核心大小: $(awk 'BEGIN{printf "%.2fMB\n",'$((`ls -l $downloadbin | awk '{print $5}'`))'/1000000}')"
+			printf '%b\n' "  压缩完成，核心大小: $(awk 'BEGIN{printf "%.2fMB\n",'$((`ls -l "$downloadbin" | awk '{print $5}'`))'/1000000}')"
 		else
 			mv -f "${downloadbin}.orig" "$downloadbin"
 			printf '%b\n' "  UPX 压缩后无法运行，已回退为未压缩版本"
@@ -451,15 +464,17 @@ Update_Core(){
 	[ -n "$upx_name" ] && rm -f "/tmp/${upx_name}" 2>/dev/null
 	[ -n "$upx_latest_ver" ] && [ -n "$Arch_upx" ] && rm -rf "/tmp/upx-${upx_latest_ver}-${Arch_upx}_linux" 2>/dev/null
 	rm -rf /tmp/AdGuardHome_Update
-	chmod +x ${binpath}
+	chmod +x "${binpath}"
 	printf '%b\n' "  已安装: ${binpath}"
 	# 与 sirpdboy 原版一致：安装完无条件 restart。
 	# restart = stop + start，既清掉 procd 里可能残留的“空实例”状态，
 	# 又能在 enabled=0 时重新注册服务、enabled=1 时直接启动
-	/etc/init.d/AdGuardHome enable >/dev/null 2>&1
-	/etc/init.d/AdGuardHome restart >/dev/null 2>&1
 	if [ "${enabled}" = "1" ]; then
+		/etc/init.d/AdGuardHome enable >/dev/null 2>&1
+		/etc/init.d/AdGuardHome restart >/dev/null 2>&1
 		printf '%b\n' "  服务: 已重启"
+	else
+		printf '%b\n' "  服务: 未启用，跳过自动重启"
 	fi
 	printf '%b\n' "\n更新完成。"
 }
@@ -529,7 +544,7 @@ GET_Arch() {
 }
 
 EXIT(){
-	rm -rf /var/run/update_core $LOCKU 2>/dev/null
+	rm -rf /var/run/update_core 2>/dev/null
 	[ "$(cat $PIDFILE 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"
 	[ "$1" != "0" ] && touch /var/run/update_core_error
 	exit $1

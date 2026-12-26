@@ -81,10 +81,6 @@ function commit_durable(u) {
 	if (!u.commit(CONFIG))
 		return { ok: false, error: '配置写入失败' };
 
-	// Flush commit to storage to protect against sudden power loss.
-	if (system('sync >/dev/null 2>&1') !== 0)
-		return { ok: false, error: '文件系统同步失败' };
-
 	return { ok: true };
 }
 
@@ -281,6 +277,7 @@ function status_payload() {
 					fan_value: rpm_out !== '--' ? rpm_out : speed_out,
 					fan_unit: rpm_out !== '--' ? 'RPM' : '%',
 					control_source: runtime_control_source,
+					snapshot_fresh: true,
 					sources: sources_out
 				};
 			}
@@ -288,7 +285,7 @@ function status_payload() {
 	}
 
 	let u = cursor();
-	let temp_file = uci_get(u, 'thermal_file', '/sys/devices/virtual/thermal/thermal_zone0/temp');
+	let temp_file = uci_get(u, 'thermal_file', '/sys/class/thermal/thermal_zone0/temp');
 	let fan_file = '/var/run/fancontrol.speed';
 	let fan_rpm_file = uci_get(u, 'fan_rpm_file', '/sys/class/hwmon/hwmon0/fan1_input');
 	let temp_div = parse_strict_number(uci_get(u, 'temp_div', '1000'));
@@ -315,6 +312,7 @@ function status_payload() {
 		fan_value: rpm_out !== '--' ? rpm_out : speed_out,
 		fan_unit: rpm_out !== '--' ? 'RPM' : '%',
 		control_source: null,
+		snapshot_fresh: false,
 		sources: [
 			{ id: 'cpu', state: 'missing', temp: null, present: false },
 			{ id: 'phy', state: 'missing', temp: null, present: false },
@@ -355,7 +353,7 @@ const methods = {
 				curve_silent: uci_get(u, 'curve_silent', ''),
 				curve_balanced: uci_get(u, 'curve_balanced', ''),
 				curve_performance: uci_get(u, 'curve_performance', ''),
-				temp_file: uci_get(u, 'thermal_file', '/sys/devices/virtual/thermal/thermal_zone0/temp'),
+				temp_file: uci_get(u, 'thermal_file', '/sys/class/thermal/thermal_zone0/temp'),
 				fan_file: '/var/run/fancontrol.speed',
 				fan_rpm_file: uci_get(u, 'fan_rpm_file', '/sys/class/hwmon/hwmon0/fan1_input'),
 				max_speed: '100',
